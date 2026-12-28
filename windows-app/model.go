@@ -202,6 +202,29 @@ func (p *Photo) finalTags(s *Settings) []string {
 	return mergeTags(s.BaseTags, p.Edit.Tags, without(p.Keywords, p.Edit.Removed))
 }
 
+// wanted reports whether a photo should be saved: it isn't skipped, and has an
+// activity, a flight or group, or a tag typed in the app. Other keywords that
+// were already in the file don't count.
+func (p *Photo) wanted(s *Settings) bool {
+	if p.Edit.Skip {
+		return false
+	}
+	has := func(list []string, tag string) bool {
+		return slices.ContainsFunc(list, func(t string) bool { return strings.EqualFold(t, tag) })
+	}
+	for _, t := range mergeTags(p.Edit.Tags, without(p.Keywords, p.Edit.Removed)) {
+		if !has(s.BaseTags, t) && (has(p.Edit.Tags, t) || has(s.Activities, t) || has(s.Units, t)) {
+			return true
+		}
+	}
+	return false
+}
+
+// upToDate reports whether the saved copy matches the current edits and settings.
+func (p *Photo) upToDate(s *Settings) bool {
+	return p.wanted(s) && p.Output != "" && p.fingerprint == p.fingerprintFor(s)
+}
+
 func (p *Photo) finalCaption() string {
 	if p.Edit.Caption != nil {
 		return strings.TrimSpace(*p.Edit.Caption)
@@ -289,7 +312,7 @@ func (p *Photo) problem(s *Settings) string {
 		return "no photographer chosen"
 	}
 	if _, ok := p.day(s); s.Rename && !ok {
-		return "encampment day unknown"
+		return "event day unknown"
 	}
 	return ""
 }

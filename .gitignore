@@ -2,4 +2,7 @@
 *.exe
 web/EncampmentPhotoTagger*.html
 
+# Exported configurations have cadets' names in them
+Event Configuration*.json
+
 .DS_Store

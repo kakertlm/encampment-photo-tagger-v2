@@ -114,3 +114,24 @@ func TestFinalTagsKeepFileKeywordsUnlessRemoved(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyTaggedPhotosAreWanted(t *testing.T) {
+	s := Settings{BaseTags: []string{"Cadet"}, Activities: []string{"graduation"}, Units: []string{"Alpha Flight"}}
+	for name, c := range map[string]struct {
+		photo Photo
+		want  bool
+	}{
+		"untagged":         {Photo{}, false},
+		"camera keyword":   {Photo{Keywords: []string{"sunset"}}, false},
+		"base tag only":    {Photo{Edit: Edit{Tags: []string{"cadet"}}}, false},
+		"activity":         {Photo{Edit: Edit{Tags: []string{"graduation"}}}, true},
+		"typed tag":        {Photo{Edit: Edit{Tags: []string{"flag"}}}, true},
+		"flight in file":   {Photo{Keywords: []string{"alpha flight"}}, true},
+		"removed activity": {Photo{Keywords: []string{"graduation"}, Edit: Edit{Removed: []string{"Graduation"}}}, false},
+		"skipped":          {Photo{Edit: Edit{Tags: []string{"graduation"}, Skip: true}}, false},
+	} {
+		if got := c.photo.wanted(&s); got != c.want {
+			t.Errorf("%s: got %v", name, got)
+		}
+	}
+}

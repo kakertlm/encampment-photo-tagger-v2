@@ -3,7 +3,7 @@
 // remembers the work, names the copies and writes them. Nothing here uses the
 // network, and the page's security policy forbids it.
 const Backend = (() => {
-  const OUTPUT = "To Upload", ARRIVAL = "D0";
+  const OUTPUT = "Tagged Photos", OLD_OUTPUT = "To Upload", ARRIVAL = "D0";
   const lower = (s) => s.toLowerCase();
   const extOf = (name) => (/\.[^.]*$/.exec(name) || [""])[0];
   const stem = (name) => name.slice(0, name.length - extOf(name).length);
@@ -55,7 +55,13 @@ const Backend = (() => {
     return L.settings.days[dayIndex(ARRIVAL) + n]?.code || "";
   }
   const prefix = (p) => `${L.settings.year}-${L.settings.code}-${day(p)}-P${person(p).number}-`;
-  const problem = (p) => (!person(p) ? "no photographer chosen" : L.settings.rename && !day(p) ? "encampment day unknown" : "");
+  const problem = (p) => (!person(p) ? "no photographer chosen" : L.settings.rename && !day(p) ? "event day unknown" : "");
+  // Only photos given an activity, a flight or group, or a typed tag are saved.
+  function wanted(p) {
+    const has = (list, t) => (list || []).some((x) => lower(x) === lower(t));
+    const s = L.settings, tags = [...(p.edit.tags || []), ...p.keywords.filter((k) => !has(p.edit.removed, k))];
+    return !p.edit.skip && tags.some((t) => !has(s.baseTags, t) && (has(p.edit.tags, t) || has(s.activities, t) || has(s.units, t)));
+  }
   function cameraNumber(name) {
     const m = /(\d+)\D*$/.exec(stem(name).replace(/([ _-]*(\(\d+\)|copy|edit(ed)?))+$/i, ""));
     return m && [4, 5, 7].includes(m[1].length) ? +m[1].slice(-4) : 0;
@@ -81,7 +87,7 @@ const Backend = (() => {
     }
     return (a >>> 0).toString(36) + (b >>> 0).toString(36);
   }
-  const saved = (p) => !!p.output && p.print !== "" && p.print === printOf(p);
+  const saved = (p) => wanted(p) && !!p.output && p.print !== "" && p.print === printOf(p);
 
   function view() {
     return {
@@ -108,7 +114,7 @@ const Backend = (() => {
     const subs = [];
     for await (const h of dir.values()) {
       if (h.name.startsWith(".") || h.name.startsWith("$")) continue;
-      if (h.kind === "directory") { if (lower(h.name) !== lower(OUTPUT)) subs.push(h); }
+      if (h.kind === "directory") { if (![OUTPUT, OLD_OUTPUT].map(lower).includes(lower(h.name))) subs.push(h); }
       else if (/\.jpe?g$/i.test(h.name)) found.files.push({ handle: h, name: h.name, rel: path + h.name });
       else if (!/\.crswap$/i.test(h.name)) found.ignored++;
     }
@@ -172,7 +178,7 @@ const Backend = (() => {
     s = structuredClone(s);
     s.title = s.title.trim(); s.year = s.year.trim(); s.code = s.code.trim().toUpperCase();
     if (/[\\/:*?"<>|]/.test(s.year + s.code)) throw new Error('The year and code go into file names, so they can’t contain \\ / : * ? " < > |');
-    if (s.rename && (!s.year || !s.code)) throw new Error("Renaming needs a year and an encampment code.");
+    if (s.rename && (!s.year || !s.code)) throw new Error("Renaming needs a year and an event code.");
     const seen = new Set();
     for (const p of s.photographers) {
       if (p.number < 1 || !p.name.trim() || seen.has(p.number)) throw new Error(`Each photographer needs a name and a number of their own (check P${p.number}).`);
@@ -258,11 +264,11 @@ const Backend = (() => {
     };
     const todo = [];
     for (const p of L.photos) {
-      if (p.edit.skip) {
+      if (!wanted(p)) {
         if (!p.output) continue;
-        // The copy would otherwise still be sitting in the upload folder.
+        // The copy would otherwise still be sitting with the tagged photos.
         const name = lower(stem(p.output));
-        try { await remove(p); taken.delete(name); res.removed++; } catch (e) { res.failures.push({ id: p.id, reason: "couldn’t remove the skipped copy: " + reason(e) }); }
+        try { await remove(p); taken.delete(name); res.removed++; } catch (e) { res.failures.push({ id: p.id, reason: "couldn’t remove the copy that’s no longer wanted: " + reason(e) }); }
         continue;
       }
       const why = problem(p);

@@ -1,0 +1,87 @@
+{
+  "kind": "photo-tagger-event-profile",
+  "version": 1,
+  "settings": {
+    "days": [
+      {
+        "code": "SD1",
+        "name": "Staff Day 1"
+      },
+      {
+        "code": "SD2",
+        "name": "Staff Day 2"
+      },
+      {
+        "code": "SD3",
+        "name": "Staff Day 3"
+      },
+      {
+        "code": "D0",
+        "name": "Arrival Day"
+      },
+      {
+        "code": "D1",
+        "name": "Day 1"
+      },
+      {
+        "code": "D2",
+        "name": "Day 2"
+      },
+      {
+        "code": "D3",
+        "name": "Day 3"
+      },
+      {
+        "code": "D4",
+        "name": "Day 4"
+      },
+      {
+        "code": "D5",
+        "name": "Day 5"
+      },
+      {
+        "code": "D6",
+        "name": "Day 6"
+      },
+      {
+        "code": "D7",
+        "name": "Day 7"
+      },
+      {
+        "code": "D8",
+        "name": "Day 8"
+      }
+    ],
+    "activities": [
+      "aerospace education",
+      "drill training",
+      "obstacle course",
+      "physical training",
+      "leadership class",
+      "team building",
+      "inspection",
+      "orientation flight",
+      "graduation"
+    ],
+    "units": [
+      "Alpha Flight",
+      "Bravo Flight",
+      "Charlie Flight",
+      "Delta Flight",
+      "Echo Flight",
+      "Foxtrot Flight",
+      "Cadre"
+    ],
+    "baseTags": [
+      "Civil Air Patrol",
+      "Texas Wing Encampment",
+      "Cadet"
+    ],
+    "rename": true,
+    "stripGPS": false,
+    "title": "Civil Air Patrol’s 2026 Texas Wing Winter Encampment",
+    "code": "TXWE",
+    "comments": "Located at Sheppard AFB, Wichita Falls Tx",
+    "copyright": "Copyright © Civil Air Patrol"
+  }
+}

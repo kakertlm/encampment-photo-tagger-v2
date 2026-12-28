@@ -17,7 +17,11 @@ import (
 	"time"
 )
 
-const outputFolderName = "To Upload"
+const (
+	outputFolderName = "Tagged Photos"
+	// oldOutputFolderName was used up to version 1.2.
+	oldOutputFolderName = "To Upload"
+)
 
 var photoExts = map[string]bool{
 	".jpg": true, ".jpeg": true, ".png": true, ".tif": true, ".tiff": true, ".heic": true,
@@ -134,7 +138,7 @@ func (l *library) view() stateView {
 
 func (l *library) refreshSaved() {
 	for _, p := range l.photos {
-		p.Saved = p.Output != "" && p.fingerprint == p.fingerprintFor(&l.settings)
+		p.Saved = p.upToDate(&l.settings)
 	}
 }
 
@@ -158,7 +162,7 @@ func (l *library) open(folder string) error {
 	if err := readJSON(next.sessionPath(), &sess); err != nil {
 		return err
 	}
-	if sess.Output == "" {
+	if sess.Output == "" || strings.EqualFold(sess.Output, filepath.Join(folder, oldOutputFolderName)) {
 		sess.Output = filepath.Join(folder, outputFolderName)
 	}
 	photos, ignored, err := scan(folder, sess.Output)
@@ -210,7 +214,7 @@ func scan(folder, output string) (photos []*Photo, ignored int, err error) {
 			return nil // an unreadable subfolder shouldn't block the rest
 		}
 		if d.IsDir() {
-			if path != folder && (path == output || strings.EqualFold(d.Name(), outputFolderName) || strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "$")) {
+			if path != folder && (path == output || strings.EqualFold(d.Name(), outputFolderName) || strings.EqualFold(d.Name(), oldOutputFolderName) || strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "$")) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -294,8 +298,8 @@ type saveJob struct {
 	args   []string
 }
 
-// save writes finished copies of every photo that isn't skipped. Originals are
-// only ever read.
+// save writes finished copies of the tagged photos. Originals are only ever
+// read.
 func (l *library) save() (saveResult, error) {
 	res := saveResult{Failures: []saveFailure{}}
 	started := time.Now()
@@ -377,15 +381,15 @@ func (l *library) plan(res *saveResult) []saveJob {
 	own := func(p *Photo) string { return strings.ToLower(stem(p.Output)) }
 	var todo []*Photo
 	for _, p := range l.photos {
-		if p.Edit.Skip {
+		if !p.wanted(&l.settings) {
 			if p.Output != "" {
-				// The copy would otherwise still be sitting in the upload folder.
+				// The copy would otherwise still be sitting with the tagged photos.
 				if err := os.Remove(filepath.Join(l.output, p.Output)); err == nil || errors.Is(err, fs.ErrNotExist) {
 					delete(taken, own(p))
 					p.Output, p.fingerprint = "", ""
 					res.Removed++
 				} else {
-					res.Failures = append(res.Failures, saveFailure{p.ID, "couldn't remove the skipped copy: " + err.Error()})
+					res.Failures = append(res.Failures, saveFailure{p.ID, "couldn't remove the copy that's no longer wanted: " + err.Error()})
 				}
 			}
 			continue

@@ -341,7 +341,7 @@ func (s *server) saveSettings(r *http.Request) (any, error) {
 		return nil, errors.New(`the year and code go into file names, so they can't contain \ / : * ? " < > |`)
 	}
 	if in.Rename && (in.Year == "" || in.Code == "") {
-		return nil, errors.New("renaming needs a year and an encampment code")
+		return nil, errors.New("renaming needs a year and an event code")
 	}
 	seen := map[int]bool{}
 	for _, p := range in.Photographers {
@@ -414,7 +414,7 @@ func (s *server) saveEdits(r *http.Request) (any, error) {
 			e.Taken = "" // never override the camera
 		}
 		p.Edit = e
-		p.Saved = p.Output != "" && p.fingerprint == p.fingerprintFor(&s.lib.settings)
+		p.Saved = p.upToDate(&s.lib.settings)
 		saved[id] = p.Saved
 	}
 	return map[string]any{"saved": saved}, s.lib.persistSession()

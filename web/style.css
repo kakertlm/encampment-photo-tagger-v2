@@ -71,6 +71,9 @@ progress{width:100%;height:8px;margin-bottom:12px;accent-color:var(--blue)}
 .tile.skip .pic{opacity:.3}
 .badge{position:absolute;top:8px;left:8px;padding:2px 8px;border-radius:5px;font-size:12px;background:var(--card)}
 .badge.saved{color:var(--ok)}
+.tile.tagged{box-shadow:0 0 0 2px var(--ok)}
+.badge.flag{background:var(--ok);color:var(--card);font-size:14px}
+.tile.tagged .badge:not(.flag){left:44px}
 .badge.skipped{color:var(--bad)}
 #empty{margin:auto;max-width:460px;padding:24px}
 #empty h1{font-size:24px}
@@ -109,6 +112,10 @@ dialog .check{display:flex;gap:8px;align-items:center}
 code{font-family:Consolas,monospace;color:var(--blue)}
 .actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 dialog .actions{position:sticky;bottom:-20px;margin-bottom:-20px;padding:12px 0 20px;background:var(--card)}
+.setupHead{display:flex;gap:8px;align-items:center}
+.setupHead h2{margin-right:auto}
+#setupNote{color:var(--ok);margin:8px 0 0}
+#setupNote:empty{display:none}
 .error{color:var(--bad);margin:8px 0 0}
 #resultBody ul{padding-left:18px;max-height:240px;overflow:auto}
 #progress{position:fixed;inset:0;display:grid;place-items:center;z-index:20}

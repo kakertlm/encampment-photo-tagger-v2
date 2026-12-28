@@ -18,7 +18,7 @@
     <button id="nextGroup" class="mid">Next untagged group <kbd>N</kbd></button>
     <div id="railEnd">
       <button id="open">Open folder…</button>
-      <button id="setup">Encampment details…</button>
+      <button id="setup">Event Configuration…</button>
       <div id="saving" hidden><span id="savingText"></span><button id="stop">Stop</button><progress id="savingBar"></progress></div>
       <button id="save" class="primary mid" disabled></button>
     </div>
@@ -26,7 +26,7 @@
   <section id="browser">
     <div id="bar" hidden>
       <div class="seg" id="filters">
-        <button data-f="all"></button><button data-f="untagged"></button><button data-f="skipped"></button><button data-f="problem"></button>
+        <button data-f="all"></button><button data-f="tagged"></button><button data-f="untagged"></button><button data-f="skipped"></button><button data-f="problem"></button>
       </div>
       <label class="size">Size <input id="size" type="range" min="2" max="8" value="6"></label>
     </div>
@@ -35,7 +35,7 @@
       <h1>Open a day’s photos to start</h1>
       <p>Pick the folder you copied from the camera. Photos are grouped by when they were taken, so you can tag a whole activity at once.</p>
       <button id="open2" class="primary">Open folder…</button>
-      <p class="quiet">Your originals are never changed. Finished copies go in a “To Upload” folder.</p>
+      <p class="quiet">Your originals are never changed. Press Save to put copies of the tagged ones in a “Tagged Photos” folder inside the one you pick.</p>
     </div>
   </section>
   <aside id="panel" hidden>
@@ -77,11 +77,20 @@
 <div id="toast" role="status" hidden></div>
 <dialog id="setupDialog">
   <form id="setupForm">
-    <h2>Encampment details</h2>
+    <div class="setupHead">
+      <h2>Event Configuration</h2>
+      <button type="button" id="setupImport">Import…</button>
+      <button type="button" id="setupExport">Export…</button>
+      <button type="button" id="profileExport">Export as profile…</button>
+      <input type="file" id="setupFile" accept=".json,application/json" hidden>
+    </div>
+    <p class="quiet">Export makes a file you can import on another computer. It includes the photographers’ names, so share it privately. A profile is a reusable starting point without names, year or arrival date.</p>
+    <label id="profileRow" hidden>Start from a profile <select id="profile"></select></label>
+    <p id="setupNote" role="status"></p>
     <label>Title and subject <input name="title"></label>
     <div class="three">
       <label>Year <input name="year"></label>
-      <label>Encampment code <input name="code"></label>
+      <label>Event code <input name="code"></label>
       <label>Arrival date (D0) <input name="arrival" type="date"></label>
     </div>
     <label>Comments <input name="comments"></label>
@@ -97,7 +106,7 @@
     <label class="check"><input type="checkbox" name="rename"> Rename copies to <code id="sample"></code></label>
     <label class="check"><input type="checkbox" name="stripGPS"> Remove GPS coordinates from copies</label>
     <p id="setupError" class="error" role="alert"></p>
-    <div class="actions"><button type="button" id="setupCancel">Cancel</button><button class="primary">Save details</button></div>
+    <div class="actions"><button type="button" id="setupCancel">Cancel</button><button class="primary">Save configuration</button></div>
   </form>
 </dialog>
 <dialog id="resultDialog"><h2 id="resultTitle"></h2><div id="resultBody"></div><div class="actions"><button id="resultClose">Close</button><button id="reveal" class="primary">Open the folder</button></div></dialog>

@@ -1,0 +1,46 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-app:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows-app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: windows-app/go.mod
+          cache-dependency-path: windows-app/go.sum
+      - run: go vet .
+      - run: go test .
+      - run: go build -trimpath -ldflags "-s -w -H windowsgui" -o EncampmentPhotoTagger.exe .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: EncampmentPhotoTagger-windows
+          path: windows-app/EncampmentPhotoTagger.exe
+          if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node web/build.mjs web/EncampmentPhotoTagger-web-trial.html --no-roster
+      - name: Check that the Windows app has the current profiles
+        run: git diff --exit-code -- windows-app/ui/profiles.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: EncampmentPhotoTagger-web
+          path: web/EncampmentPhotoTagger-web-trial.html
+          if-no-files-found: error

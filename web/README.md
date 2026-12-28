@@ -7,7 +7,7 @@ One file, `EncampmentPhotoTagger-web-trial.html`, that runs in Chrome on a Chrom
 2. Put the photos in a folder of their own, such as Downloads/Day 2. Chrome won't open Downloads itself.
 3. Double-click the file in the Files app so it opens in Chrome.
 4. Press Open folder, choose the photo folder, then press Allow when Chrome asks to edit files.
-5. Choose the photographer and day, tag, and press Save copies. The copies appear in "To Upload" inside the photo folder.
+5. Choose the photographer and day, tag, and press Save. Copies of the tagged photos appear in "Tagged Photos" inside the photo folder.
 
 Tagging, file names and the fields written follow the Windows app, and so do its keyboard shortcuts.
 

@@ -72,7 +72,11 @@ function dayOf(p) {
   return dayIndex(code) < 0 ? "" : code;
 }
 const problemOf = (p) => (!whoOf(p) ? "no photographer" : S.settings.rename && !dayOf(p) ? "no day" : "");
-const isTagged = (p) => S.settings.activities.some((a) => has(tagsOf(p), a));
+// Tagged means an activity, a flight or group, or a tag typed here. Other
+// keywords the camera or another program left in the file don't count.
+const isTagged = (p) => tagsOf(p).some((t) => has(p.edit.tags, t) || has(S.settings.activities, t) || has(S.settings.units, t));
+// Only these are saved.
+const isPicked = (p) => !p.edit.skip && isTagged(p);
 
 const when = (p) => p.taken || p.edit.taken || "";
 
@@ -100,7 +104,7 @@ function regroup() {
   }
 }
 const visible = (p) =>
-  filter === "all" ? true : filter === "skipped" ? p.edit.skip : !p.edit.skip && (filter === "untagged" ? !isTagged(p) : !!problemOf(p));
+  filter === "all" ? true : filter === "skipped" ? p.edit.skip : filter === "untagged" ? !p.edit.skip && !isTagged(p) : isPicked(p) && (filter === "tagged" || !!problemOf(p));
 
 function drawGrid() {
   tiles.clear();
@@ -123,7 +127,7 @@ function drawGrid() {
     box.append(h, wrap);
     frag.append(box);
   });
-  if (!shown.length) frag.append(el("p", "quiet", filter === "untagged" ? "Every photo has an activity tag." : "Nothing here."));
+  if (!shown.length) frag.append(el("p", "quiet", filter === "untagged" ? "Every photo is tagged." : filter === "tagged" ? "No photos are tagged yet." : "Nothing here."));
   $("grid").replaceChildren(frag);
   sel = new Set([...sel].filter((id) => tiles.has(id)));
   for (const id of sel) tiles.get(id).classList.add("sel");
@@ -181,7 +185,15 @@ function drawTile(p) {
   name.title = p.rel;
   t.querySelector(".meta").replaceChildren(name, tags);
   t.classList.toggle("skip", !!p.edit.skip);
-  t.querySelector(".badge")?.remove();
+  t.classList.toggle("tagged", isPicked(p));
+  for (const old of t.querySelectorAll(".badge")) old.remove();
+  if (isPicked(p)) {
+    const flag = el("span", "badge flag", "⚑");
+    flag.title = "Tagged, so it will be saved";
+    flag.setAttribute("role", "img");
+    flag.setAttribute("aria-label", "Tagged");
+    t.append(flag);
+  }
   const b = p.edit.skip ? ["skipped", "Skipped"] : p.saved ? ["saved", "Saved"] : captionOf(p) ? ["", "Caption"] : null;
   if (b) t.append(el("span", "badge " + b[0], b[1]));
 }
@@ -206,7 +218,8 @@ const days = () => S.settings.days.map((d, i) => [d.code, `${d.code} ${d.name}${
 
 function drawTop() {
   const live = S.photos.filter((p) => !p.edit.skip);
-  const pending = live.filter((p) => !p.saved).length;
+  const picked = S.photos.filter(isPicked);
+  const pending = picked.filter((p) => !p.saved).length;
   $("folderName").textContent = S.folder ? S.folder.split(/[\\/]/).filter(Boolean).pop() : "No folder open";
   $("where").title = S.folder;
   drawTimeline();
@@ -215,11 +228,12 @@ function drawTop() {
   $("photographer").classList.toggle("need", !whoOf({ edit: {} }));
   options($("day"), [["", S.settings.arrival ? "From photo dates" : "Choose…"], ...days()], S.settings.day);
   $("day").classList.toggle("need", S.settings.rename && !S.settings.day && !S.settings.arrival);
-  $("save").disabled = saving || !live.length;
+  // With nothing tagged, saving still clears out copies of photos untagged since.
+  $("save").disabled = saving || !(picked.length || S.photos.some((p) => p.output));
   $("open").disabled = saving;
-  $("save").replaceChildren(pending ? `Save ${pending} cop${pending === 1 ? "y" : "ies"}` : "Save copies", el("kbd", "", "Ctrl+S"));
-  const n = { all: S.photos.length, untagged: live.filter((p) => !isTagged(p)).length, skipped: S.photos.length - live.length, problem: live.filter(problemOf).length };
-  const names = { all: "All", untagged: "No activity yet", skipped: "Skipped", problem: "Can’t save yet" };
+  $("save").replaceChildren(pending ? `Save ${pending} tagged photo${pending === 1 ? "" : "s"}` : "Save tagged photos", el("kbd", "", "Ctrl+S"));
+  const n = { all: S.photos.length, tagged: picked.length, untagged: live.length - picked.length, skipped: S.photos.length - live.length, problem: picked.filter(problemOf).length };
+  const names = { all: "All", tagged: "Tagged", untagged: "Untagged", skipped: "Skipped", problem: "Can’t save yet" };
   for (const b of $("filters").children) {
     const f = b.dataset.f;
     b.textContent = `${names[f]} ${n[f]}`;
@@ -246,10 +260,11 @@ function drawTimeline() {
   $("timeline").replaceChildren(...groups.map((g, i) => {
     const ps = g.ids.map((id) => S.photos[id]);
     const live = ps.filter((p) => !p.edit.skip);
-    const left = live.filter((p) => !isTagged(p)).length;
+    const picked = live.filter(isTagged), left = live.length - picked.length;
     const names = S.settings.activities.filter((a) => live.some((p) => has(tagsOf(p), a)));
     const [state, cls] = !g.date ? ["Set a rough date", "warn"] : !live.length ? ["Skipped", ""] :
-      live.every((p) => p.saved) ? [left ? `Saved, ${left} without an activity` : "Saved", "ok"] : left ? [left === live.length ? "No activity yet" : `${left} left to tag`, ""] : [names.join(", "), ""];
+      !picked.length ? ["No tags yet", ""] : picked.every((p) => p.saved) ? [left ? `${picked.length} saved, ${left} untagged` : "Saved", "ok"] :
+      left ? [`${picked.length} tagged, ${left} untagged`, ""] : [names.join(", ") || "All tagged", ""];
     const b = el("button", g.ids.includes(cursor) ? "on" : "");
     b.append(el("b", "", g.date ? (oneDate ? "" : `${shortDate(g.date + "T12:00")}, `) + span(ps[0], ps.at(-1)) : "No date"), el("span", "", ps.length), el("span", "state " + cls, state));
     b.onclick = () => goTo(i);
@@ -283,8 +298,8 @@ function drawPanel() {
     const p = ps[0], w = whoOf(p), d = dayOf(p);
     const why = problemOf(p);
     $("selInfo").textContent = why ? `Can’t be saved yet: ${why}` : when(p) ? `${p.taken ? "Taken" : "Taken about"} ${shortDate(when(p))}, ${time(when(p))}` : "No date taken";
-    $("outName").hidden = !!why;
-    if (!why) {
+    $("outName").hidden = !!why || !isPicked(p);
+    if (!why && isPicked(p)) {
       $("outName").children[0].textContent = p.saved ? "Saved as" : "Will be saved as";
       $("outName").children[2].textContent = p.saved || !S.settings.rename ? p.output || p.rel.split("/").pop() : `${S.settings.year}-${S.settings.code}-${d}-P${w.number}-####`;
     }
@@ -317,7 +332,7 @@ function drawPanel() {
   const all = (fn) => same(ps, fn) ?? "";
   options($("selPhotographer"), [[0, "Same as folder"], ...people()], all((p) => p.edit.photographer || 0));
   options($("selDay"), [["", "Same as folder"], ...days()], same(ps, (p) => p.edit.day || "") ?? "mixed");
-  $("skip").textContent = ps.every((p) => p.edit.skip) ? "Include again (X)" : "Skip, don’t upload (X)";
+  $("skip").textContent = ps.every((p) => p.edit.skip) ? "Include again (X)" : "Skip, don’t save (X)";
 }
 
 // Reminders from the newsletter page of the cheat sheet.
@@ -443,7 +458,7 @@ function nextGroup() {
     tiles.get(ids[0]).closest(".group").scrollIntoView({ block: "start" });
     return;
   }
-  toast("Every photo has an activity tag.");
+  toast("Every photo is tagged.");
 }
 
 // ---------- large view ----------
@@ -459,7 +474,7 @@ function drawViewer() {
     const failed = () => { if (viewing === p) { $("big").hidden = true; $("bigError").hidden = false; } };
     Backend.full(p.id).then((src) => { if (viewing === p) $("big").src = src; }, failed);
   }
-  $("viewerBar").textContent = `${shown.indexOf(p.id) + 1} of ${shown.length}. Arrow keys to move, Esc to go back.` + (p.edit.skip ? " Skipped." : "");
+  $("viewerBar").textContent = `${shown.indexOf(p.id) + 1} of ${shown.length}. Arrow keys to move, Esc to go back.` + (p.edit.skip ? " Skipped." : isTagged(p) ? " ⚑ Tagged." : "");
 }
 function openViewer() { if (S.photos[cursor]) { $("viewer").hidden = false; drawViewer(); } }
 function closeViewer() { $("viewer").hidden = true; viewing = null; $("big").removeAttribute("src"); }
@@ -502,10 +517,11 @@ async function putSettings(patch) {
 async function save() {
   commitCaption();
   await sending;
-  if (saving || $("save").disabled) return;
-  const stuck = S.photos.filter((p) => !p.edit.skip && problemOf(p));
-  if (stuck.length && stuck.length === S.photos.filter((p) => !p.edit.skip).length)
-    return toast(whoOf(stuck[0]) ? "Choose the day on the left first, or set the arrival date in Encampment details." : "Choose the photographer on the left first.", 6000);
+  if (saving) return;
+  if ($("save").disabled) return toast(S.folder ? "Tag the photos you want to save first." : "Open a folder first.");
+  const picked = S.photos.filter(isPicked), stuck = picked.filter(problemOf);
+  if (stuck.length && stuck.length === picked.length)
+    return toast(whoOf(stuck[0]) ? "Choose the day on the left first, or set the arrival date in Event Configuration." : "Choose the photographer on the left first.", 6000);
   saving = true;
   $("savingText").textContent = "Saving";
   $("savingBar").removeAttribute("value");
@@ -539,13 +555,13 @@ async function refreshSaved() {
 }
 const spell = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} second${Math.round(s) > 1 ? "s" : ""}` : `${(s / 60).toFixed(1)} minutes`);
 function showResult(r) {
-  const waiting = S.photos.filter((p) => !p.edit.skip && !p.saved).length - r.failures.length;
+  const waiting = S.photos.filter((p) => isPicked(p) && !p.saved).length - r.failures.length;
   const text = `${r.stopped ? "Stopped after" : "Saved"} ${r.saved} photo${r.saved === 1 ? "" : "s"} in ${spell(r.seconds)}`;
   $("resultTitle").textContent = text;
   const b = $("resultBody");
   b.replaceChildren();
   if (r.unchanged) b.append(el("p", "", `${r.unchanged} were already up to date.`));
-  if (r.removed) b.append(el("p", "", `${r.removed} skipped cop${r.removed === 1 ? "y was" : "ies were"} taken out of the folder.`));
+  if (r.removed) b.append(el("p", "", `${r.removed} cop${r.removed === 1 ? "y" : "ies"} of photos now untagged or skipped ${r.removed === 1 ? "was" : "were"} taken out of the folder.`));
   if (waiting > 0) b.append(el("p", "", `${waiting} still need${waiting === 1 ? "s" : ""} saving${r.stopped ? "" : " after changes made during the save"}.`));
   if (r.failures.length) {
     b.append(el("p", "error", `${r.failures.length} couldn’t be saved:`));
@@ -561,8 +577,7 @@ const form = $("setupForm");
 function sample() {
   $("sample").textContent = `${form.year.value}-${form.code.value.toUpperCase()}-D1-P1-####`;
 }
-function openSetup() {
-  const s = S.settings;
+function fillSetup(s) {
   for (const k of ["title", "year", "code", "arrival", "comments", "copyright"]) form.elements[k].value = s[k];
   form.baseTags.value = s.baseTags.join("; ");
   form.activities.value = s.activities.join("\n");
@@ -573,16 +588,20 @@ function openSetup() {
   form.stripGPS.checked = s.stripGPS;
   $("setupError").textContent = "";
   sample();
+}
+function openSetup() {
+  fillSetup(S.settings);
+  $("profile").value = "";
+  $("setupNote").textContent = "";
   $("setupDialog").showModal();
 }
-form.oninput = sample;
-form.onsubmit = async (ev) => {
-  ev.preventDefault();
+// What the form says now, whether or not it has been saved.
+function readSetup() {
   const lines = (n) => form.elements[n].value.split("\n").map((x) => x.trim()).filter(Boolean);
   const photographers = [];
   for (const l of lines("photographers")) {
     const m = l.match(/^P?\s*(\d+)\s*[-–.:)]*\s*(.+)$/i);
-    if (!m) return ($("setupError").textContent = `Start each photographer with a number, such as “P1 Cadet Jane Doe”. Check “${l}”.`);
+    if (!m) throw new Error(`Start each photographer with a number, such as “P1 Cadet Jane Doe”. Check “${l}”.`);
     photographers.push({ number: +m[1], name: m[2] });
   }
   const days = lines("days").map((l) => {
@@ -591,13 +610,94 @@ form.onsubmit = async (ev) => {
   });
   const patch = { photographers, days, activities: lines("activities"), units: lines("units"), baseTags: form.baseTags.value.split(";"), rename: form.rename.checked, stripGPS: form.stripGPS.checked };
   for (const k of ["title", "year", "code", "arrival", "comments", "copyright"]) patch[k] = form.elements[k].value.trim();
-  try { await putSettings(patch); $("setupDialog").close(); } catch (e) { $("setupError").textContent = e.message; }
+  return patch;
+}
+form.oninput = sample;
+form.onsubmit = async (ev) => {
+  ev.preventDefault();
+  try { await putSettings(readSetup()); $("setupDialog").close(); } catch (e) { $("setupError").textContent = e.message; }
 };
+
+// A configuration file holds what the form shows. The chosen photographer, day
+// and photo size stay with each computer.
+const configKind = "photo-tagger-event-configuration";
+// A profile is a reusable starting point, so it leaves out what differs each
+// time: the photographers, the year and the arrival date.
+const profileKind = "photo-tagger-event-profile";
+function exportSetup(asProfile) {
+  $("setupError").textContent = $("setupNote").textContent = "";
+  let settings;
+  try { settings = readSetup(); } catch (e) { return ($("setupError").textContent = e.message); }
+  settings.baseTags = settings.baseTags.map((t) => t.trim()).filter(Boolean);
+  const { year, code } = settings;
+  if (asProfile) for (const k of ["photographers", "year", "arrival"]) delete settings[k];
+  const a = el("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ kind: asProfile ? profileKind : configKind, version: 1, settings }, null, 2)], { type: "application/json" }));
+  a.download = (asProfile ? `Event Profile ${code}` : `Event Configuration ${year} ${code}`).replace(/[\\/:*?"<>|]/g, "-").trim() + ".json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  $("setupNote").textContent = `Exported as “${a.download}”.`;
+}
+function checkSetup(file) {
+  const profile = file?.kind === profileKind;
+  if ((!profile && file?.kind !== configKind) || !file.settings) throw new Error("That file isn’t an event configuration exported from this app.");
+  if (file.version !== 1) throw new Error("That file came from a newer version of this app.");
+  const s = profile ? { ...file.settings, photographers: [], year: String(new Date().getFullYear()), arrival: "" } : file.settings;
+  const text1 = (x) => typeof x === "string";
+  const list = (x, ok) => Array.isArray(x) && x.every(ok);
+  const good = ["title", "year", "code", "arrival", "comments", "copyright"].every((k) => text1(s[k]))
+    && (!s.arrival || /^\d{4}-\d\d-\d\d$/.test(s.arrival))
+    && ["baseTags", "activities", "units"].every((k) => list(s[k], text1))
+    && list(s.days, (d) => text1(d?.code) && text1(d.name))
+    && list(s.photographers, (p) => Number.isInteger(p?.number) && text1(p.name))
+    && ["rename", "stripGPS"].every((k) => typeof s[k] === "boolean");
+  if (!good) throw new Error("That configuration file is damaged or incomplete, so nothing was imported.");
+  return s;
+}
+// Shows a configuration or profile in the form without saving it.
+function applySetup(file, name) {
+  const s = checkSetup(file);
+  const kept = form.photographers.value;
+  fillSetup(s);
+  if (file.kind === profileKind) form.photographers.value = kept;
+  $("setupNote").textContent = file.kind === profileKind
+    ? `Filled in from the “${name}” profile. Check the title and year, add the arrival date and photographers, then press Save configuration.`
+    : `Filled in from “${name}”. Check it, then press Save configuration.`;
+}
+let profiles = [];
+async function loadProfiles() {
+  profiles = JSON.parse($("profiles").textContent);
+  options($("profile"), [["", "Choose…"], ...profiles.map((p, i) => [i, p.name])], "");
+  $("profileRow").hidden = !profiles.length;
+}
+function chooseProfile() {
+  $("setupError").textContent = $("setupNote").textContent = "";
+  const p = profiles[$("profile").value];
+  if (p) try { applySetup(p, p.name); } catch (e) { $("setupError").textContent = e.message; }
+}
+async function importSetup(file) {
+  $("setupError").textContent = $("setupNote").textContent = "";
+  try {
+    let data;
+    try { data = JSON.parse(await file.text()); } catch { /* checkSetup explains */ }
+    applySetup(data, file.name.replace(/\.json$/i, ""));
+    $("profile").value = "";
+  } catch (e) { $("setupError").textContent = e.message; }
+}
 
 // ---------- events ----------
 $("open").onclick = $("open2").onclick = () => openFolder();
 $("setup").onclick = openSetup;
 $("setupCancel").onclick = () => $("setupDialog").close();
+$("setupExport").onclick = () => exportSetup(false);
+$("profileExport").onclick = () => exportSetup(true);
+$("profile").onchange = chooseProfile;
+$("setupImport").onclick = () => $("setupFile").click();
+$("setupFile").onchange = (e) => {
+  const file = e.target.files[0];
+  e.target.value = ""; // so the same file can be chosen again
+  if (file) importSetup(file);
+};
 $("save").onclick = save;
 $("stop").onclick = Backend.stop;
 $("resultClose").onclick = () => $("resultDialog").close();
@@ -669,3 +769,4 @@ document.onkeydown = (e) => {
 
 window.onbeforeunload = (e) => { if (Backend.busy()) e.preventDefault(); };
 Backend.start().then((s) => load(s)).catch(report);
+loadProfiles().catch(report);

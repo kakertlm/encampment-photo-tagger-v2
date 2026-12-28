@@ -1,17 +1,19 @@
 # Encampment Photo Tagger
 
 Tags, renames and copies a day's encampment photos so they are ready for SmugMug.
-The 2026 Texas Wing Winter Encampment details are built in. Add the photographers under Encampment details.
+The 2026 Texas Wing Winter Encampment details are built in. Add the photographers under Event Configuration.
 
 ## Using it
 1. Run `EncampmentPhotoTagger.exe`. If Windows says it is from an unknown publisher, choose More info, then Run anyway.
 2. Open the folder of photos, then choose the photographer and the day on the left.
-3. Press N to select the next untagged group, then a number key for the activity. Repeat.
-4. Press Save copies, then upload what is in the "To Upload" folder.
+3. Press N to select the next untagged group, then a number key for the activity. Repeat. Tagged photos get a green outline and flag.
+4. Press Save. Only tagged photos are copied, into a "Tagged Photos" folder inside the one you opened. The originals stay where they are. Upload what is in that folder.
+
+An activity, a flight or group, or a tag you type counts as tagged. Keywords that were already in the file don't, unless they match an activity, flight or group. If you untag or skip a photo after saving it, the next save removes its copy.
 
 | Key | Does |
 | --- | --- |
-| N | Select the next group with no activity |
+| N | Select the untagged photos in the next group |
 | 1 to 9, 0 | Activity tag on or off |
 | Shift + 1 to 9 | Flight or group tag on or off |
 | C | Write a caption (Esc when done) |
@@ -24,7 +26,7 @@ File numbers use the camera's last four digits. Photos without a camera number, 
 Settings are kept in `%AppData%\EncampmentPhotoTagger`. Delete that folder to start over.
 
 ## Days
-Encampment details has the list of days, one per line in date order: a code for file names, then a name. D0 is arrival day, and SD1 to SD3 are the staff days before it. Set the arrival date and each photo gets its day from the date it was taken, or pick the day on the left. Several days can share a code: give each its own line with the same code.
+Event Configuration has the list of days, one per line in date order: a code for file names, then a name. D0 is arrival day, and SD1 to SD3 are the staff days before it. Set the arrival date and each photo gets its day from the date it was taken, or pick the day on the left. Several days can share a code: give each its own line with the same code.
 
 If the camera recorded no date, select the photos and enter a rough date and time. It is used for sorting and the day, and becomes "Date taken" in the copies. A camera date is never changed.
 
