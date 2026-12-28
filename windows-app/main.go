@@ -161,6 +161,10 @@ func (s *server) routes() http.Handler {
 		s.lib.mu.Unlock()
 		return nil, nil
 	}))
+	mux.HandleFunc("POST /api/clear", s.api(func(*http.Request) (any, error) {
+		s.thumbs.clear()
+		return nil, s.lib.clear()
+	}))
 	mux.HandleFunc("POST /api/reveal", s.api(func(*http.Request) (any, error) {
 		s.lib.mu.Lock()
 		dir := s.lib.output
@@ -358,6 +362,10 @@ func (s *server) saveSettings(r *http.Request) (any, error) {
 	}
 	in.BaseTags, in.Activities, in.Units = mergeTags(in.BaseTags), mergeTags(in.Activities), mergeTags(in.Units)
 	s.lib.mu.Lock()
+	if err := in.App.update(s.lib.settings.App); err != nil {
+		s.lib.mu.Unlock()
+		return nil, err
+	}
 	s.lib.settings = in
 	err := writeJSON(filepath.Join(s.lib.dataDir, "settings.json"), in)
 	if err == nil && s.lib.folder != "" {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -61,6 +62,7 @@ type library struct {
 
 type stateView struct {
 	Settings Settings `json:"settings"`
+	Version  string   `json:"version"`
 	Folder   string   `json:"folder"`
 	Output   string   `json:"output"`
 	Photos   []*Photo `json:"photos"`
@@ -133,7 +135,7 @@ func (l *library) view() stateView {
 	if photos == nil {
 		photos = []*Photo{}
 	}
-	return stateView{Settings: l.settings, Folder: l.folder, Output: l.output, Photos: photos, Ignored: l.ignored, Busy: l.busy, Removable: l.output != "" && onRemovable(l.output)}
+	return stateView{Settings: l.settings, Version: version(), Folder: l.folder, Output: l.output, Photos: photos, Ignored: l.ignored, Busy: l.busy, Removable: l.output != "" && onRemovable(l.output)}
 }
 
 func (l *library) refreshSaved() {
@@ -141,6 +143,43 @@ func (l *library) refreshSaved() {
 		p.Saved = p.upToDate(&l.settings)
 	}
 }
+
+// clear forgets everything remembered on this computer. Photos and saved copies
+// are left alone.
+func (l *library) clear() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.busy {
+		return errors.New("wait for the current job to finish first")
+	}
+	for _, name := range []string{"settings.json", "numbers.json", "sessions"} {
+		if err := os.RemoveAll(filepath.Join(l.dataDir, name)); err != nil {
+			return fmt.Errorf("couldn't clear everything: %w", err)
+		}
+	}
+	l.settings, l.numbers = defaultSettings(), map[string]string{}
+	l.folder, l.output, l.photos, l.ignored = "", "", nil, 0
+	return nil
+}
+
+// version is the commit this build was made from.
+var version = sync.OnceValue(func() string {
+	info, _ := debug.ReadBuildInfo()
+	v := map[string]string{}
+	if info != nil {
+		for _, s := range info.Settings {
+			v[s.Key] = s.Value
+		}
+	}
+	if len(v["vcs.revision"]) < 7 || len(v["vcs.time"]) < 10 {
+		return "unknown"
+	}
+	later := ""
+	if v["vcs.modified"] == "true" {
+		later = ", with later changes"
+	}
+	return fmt.Sprintf("%s (%s%s)", v["vcs.time"][:10], v["vcs.revision"][:7], later)
+})
 
 // open scans a folder and restores any earlier work on it.
 func (l *library) open(folder string) error {
@@ -154,6 +193,7 @@ func (l *library) open(folder string) error {
 		return errors.New("wait for the current job to finish first")
 	}
 	l.busy = true
+	app := l.settings.App
 	l.mu.Unlock()
 	defer func() { l.mu.Lock(); l.busy = false; l.mu.Unlock() }()
 
@@ -162,10 +202,11 @@ func (l *library) open(folder string) error {
 	if err := readJSON(next.sessionPath(), &sess); err != nil {
 		return err
 	}
-	if sess.Output == "" || strings.EqualFold(sess.Output, filepath.Join(folder, oldOutputFolderName)) {
-		sess.Output = filepath.Join(folder, outputFolderName)
+	// A folder picked with Change is kept; the usual one follows its current name.
+	if sess.Output == "" || strings.EqualFold(filepath.Dir(sess.Output), folder) && app.isOutput(filepath.Base(sess.Output)) {
+		sess.Output = filepath.Join(folder, app.Folder)
 	}
-	photos, ignored, err := scan(folder, sess.Output)
+	photos, ignored, err := scan(folder, sess.Output, app)
 	if err != nil {
 		return err
 	}
@@ -205,7 +246,7 @@ func (l *library) open(folder string) error {
 	return nil
 }
 
-func scan(folder, output string) (photos []*Photo, ignored int, err error) {
+func scan(folder, output string, app AppSettings) (photos []*Photo, ignored int, err error) {
 	err = filepath.WalkDir(folder, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if path == folder {
@@ -214,7 +255,7 @@ func scan(folder, output string) (photos []*Photo, ignored int, err error) {
 			return nil // an unreadable subfolder shouldn't block the rest
 		}
 		if d.IsDir() {
-			if path != folder && (path == output || strings.EqualFold(d.Name(), outputFolderName) || strings.EqualFold(d.Name(), oldOutputFolderName) || strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "$")) {
+			if path != folder && (path == output || app.isOutput(d.Name()) || strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "$")) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -485,12 +526,23 @@ func (l *library) writeCopy(j saveJob, dst string) error {
 	case ".jpg", ".jpeg":
 		// Removing coordinates means rebuilding the EXIF block, not adding to it.
 		if !slices.Contains(j.args, stripGPSArg) {
-			if err := l.fastCopy(j.photo.path, dst, j.args); !errors.Is(err, errSlowPath) {
+			if err := l.fastCopy(j.photo.path, dst, j.args, false); !errors.Is(err, errSlowPath) {
 				return err
 			}
 		}
 	}
-	return l.tools.copyWith(j.photo.path, dst, j.args)
+	err := l.tools.copyWith(j.photo.path, dst, j.args)
+	if err == nil {
+		return nil
+	}
+	switch j.photo.ext() {
+	case ".jpg", ".jpeg":
+		// ExifTool refuses photos whose camera details are damaged.
+		if !slices.Contains(j.args, stripGPSArg) && l.fastCopy(j.photo.path, dst, j.args, true) == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 func firstProblem(out string) string {

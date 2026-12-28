@@ -47,7 +47,7 @@ func TestFastCopyMatchesExifTool(t *testing.T) {
 		args := p.metaArgs(&s)
 		dir := t.TempDir()
 		a, b := filepath.Join(dir, "fast.jpg"), filepath.Join(dir, "slow.jpg")
-		err := l.fastCopy(f, a, args)
+		err := l.fastCopy(f, a, args, false)
 		if errors.Is(err, errSlowPath) {
 			t.Logf("%s: left to ExifTool", filepath.Base(f))
 			continue

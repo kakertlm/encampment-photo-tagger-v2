@@ -1,26 +1,38 @@
-# Encampment Photo Tagger, web trial
+# Web version
 
-One file, `EncampmentPhotoTagger-web-trial.html`, that runs in Chrome on a Chromebook, Windows PC or Mac. There is nothing to install and no web address.
+One HTML file that runs in Chrome on a Chromebook, Mac or Windows PC, with nothing to install. The [main README](../README.md) explains how to get it and use it.
 
-## Trying it on a Chromebook
-1. Get the file onto the Chromebook (Google Drive works) and copy it into Downloads.
-2. Put the photos in a folder of their own, such as Downloads/Day 2. Chrome won't open Downloads itself.
-3. Double-click the file in the Files app so it opens in Chrome.
-4. Press Open folder, choose the photo folder, then press Allow when Chrome asks to edit files.
-5. Choose the photographer and day, tag, and press Save. Copies of the tagged photos appear in "Tagged Photos" inside the photo folder.
-
-Tagging, file names and the fields written follow the Windows app, and so do its keyboard shortcuts.
+## On a Chromebook
+1. Copy the HTML file into Downloads. Google Drive is an easy way to get it there.
+2. Put the photos in a folder of their own, such as `Downloads/Day 2`. Chrome won't open Downloads itself.
+3. Double-click the HTML file in the Files app.
+4. Press **Open folder**, choose the photo folder, then press **Allow** when Chrome asks to edit files.
 
 ## Differences from the Windows app
-- JPG photos only. PNG, TIFF and HEIC files are left alone.
-- Photos captioned by a few older desktop programs are refused with a reason; the Windows app can save them.
-- Copies get today's file date. Date taken inside the photo is kept.
-- Work is remembered in Chrome on that device. Clearing Chrome's browsing data forgets it.
+- It handles JPG photos only and leaves other files alone.
+- It refuses photos captioned by a few older desktop programs and says why. The Windows app can save them.
+- Copies get today's file date. The date taken, inside the photo, is kept.
+- Settings and tags are remembered in Chrome on that device. Clearing Chrome's browsing data forgets them.
 
 ## Privacy
-Photos stay on the device: the page's security policy blocks it from contacting any server. The roster in this repository is empty. If you add names to `preset.json`, share the built file privately, and build with `--no-roster` for a copy at a web address.
+Photos stay on the device. The page's security policy blocks it from contacting any server.
 
-## Building
-`node build.mjs EncampmentPhotoTagger-web-trial.html [--no-roster]`
+## Build
+Install [Node.js](https://nodejs.org), then run this and open the result in Chrome:
 
-`jpeg.js` reads and writes photo details, `backend.js` replaces the Windows app's Go code, and `app.js`, `index.html` and `style.css` are the Windows app's screens with small changes.
+```
+cd web
+node build.mjs EncampmentPhotoTagger-web-trial.html
+```
+
+`index.html` is only a template, so opening it directly won't work.
+
+If you add photographers to your own copy of `preset.json`, they are built into the file, so share it privately. Add `--no-roster` to the build command to leave them out.
+
+| File | Does |
+| --- | --- |
+| `app.js`, `index.html`, `style.css` | The screens |
+| `backend.js` | Opens folders, remembers work, and names and saves copies |
+| `jpeg.js` | Reads and writes the details inside photos |
+| `preset.json` | The event details a new install starts with |
+| `build.mjs` | Packs everything, including the profiles, into one file |

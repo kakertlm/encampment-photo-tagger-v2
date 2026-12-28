@@ -133,8 +133,12 @@ const Jpeg = (() => {
   const xp = (s) => (s ? concat([utf16(s, true), new Uint8Array(2)]) : null);
 
   function writeExif(block, f, jfif) {
-    const t = block ? new Tiff(block) : Tiff.empty();
-    const { entries: main, next } = block ? t.root() : { entries: [], next: 0 };
+    // Damaged camera details no program could read are left out of the copy, so
+    // that one bad pointer doesn't stop the photo being saved.
+    let t, root0;
+    try { if (block) { t = new Tiff(block); root0 = t.root(); } } catch { block = null; }
+    if (!block) { t = Tiff.empty(); root0 = { entries: [], next: 0 }; }
+    const { entries: main, next } = root0;
     if (!block) {
       const ratio = (n) => concat([t.num(4, n), t.num(4, 1)]);
       const [unit, x, y] = jfif && jfif.data[7] ? [jfif.data[7] + 1, (jfif.data[8] << 8) | jfif.data[9], (jfif.data[10] << 8) | jfif.data[11]] : [2, 72, 72];
@@ -143,8 +147,8 @@ const Jpeg = (() => {
       t.set(main, 0x0128, SHORT, t.num(2, unit));
       t.set(main, 0x0213, SHORT, t.num(2, 1));
     }
-    const at = main.find((e) => e.tag === 0x8769);
-    const sub = at ? t.dir(t.pointer(at)) : { entries: [], next: 0 };
+    let at = main.find((e) => e.tag === 0x8769), sub = { entries: [], next: 0 };
+    try { if (at) sub = t.dir(t.pointer(at)); } catch { main.splice(main.indexOf(at), 1); at = undefined; }
     if (!at) { // the entries the EXIF standard requires
       t.set(sub.entries, 0x9000, UNDEFINED, bytes("0232"));
       t.set(sub.entries, 0x9101, UNDEFINED, Uint8Array.of(1, 2, 3, 0));

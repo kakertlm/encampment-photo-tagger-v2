@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -61,16 +62,52 @@ type Settings struct {
 	Rename        bool           `json:"rename"`
 	StripGPS      bool           `json:"stripGPS"`
 	Columns       int            `json:"columns"` // previews across
+	App           AppSettings    `json:"app"`
 	// Day applies to the open folder and is stored with it. "" works the day out
 	// from each photo's capture date.
 	Day DayCode `json:"day"`
+}
+
+// AppSettings are how the app behaves on this computer, whatever the event.
+type AppSettings struct {
+	Theme       string `json:"theme"`       // system, light or dark
+	Advance     bool   `json:"advance"`     // go to the next photo after tagging one
+	Gap         int    `json:"gap"`         // quiet minutes before a new group starts
+	CaptionTips bool   `json:"captionTips"` // show the caption reminders
+	Folder      string `json:"folder"`      // name of the folder copies go in
+	// Past holds earlier names of that folder, so copies in them are never
+	// taken for new photos.
+	Past []string `json:"past"`
+}
+
+// isOutput reports whether a folder name is one copies are, or were, saved in.
+func (a AppSettings) isOutput(name string) bool {
+	return slices.ContainsFunc(append([]string{outputFolderName, oldOutputFolderName, a.Folder}, a.Past...), func(s string) bool { return strings.EqualFold(s, name) })
+}
+
+var badFolderName = regexp.MustCompile(`(?i)[\\/:*?"<>|\x00-\x1f]|^\.|\.$|^\$|^(con|prn|aux|nul|com\d|lpt\d)$`)
+
+// update checks new settings against the ones they replace.
+func (a *AppSettings) update(was AppSettings) error {
+	a.Folder = strings.TrimSpace(a.Folder)
+	if a.Folder == "" || badFolderName.MatchString(a.Folder) {
+		return errors.New(`the folder for saved copies needs a name that works on every computer, without \ / : * ? " < > | or a dot at either end`)
+	}
+	a.Past = []string{}
+	for _, name := range append(slices.Clone(was.Past), was.Folder) {
+		same := func(s string) bool { return strings.EqualFold(s, name) }
+		if !same(a.Folder) && !slices.ContainsFunc(a.Past, same) {
+			a.Past = append(a.Past, name)
+		}
+	}
+	return nil
 }
 
 //go:embed preset.json
 var presetJSON []byte
 
 func defaultSettings() Settings {
-	var s Settings
+	s := Settings{App: AppSettings{Theme: "system", Gap: 20, CaptionTips: true, Folder: outputFolderName, Past: []string{}}}
 	if err := json.Unmarshal(presetJSON, &s); err != nil {
 		panic("preset.json: " + err.Error())
 	}
@@ -155,8 +192,11 @@ func (p *Photo) load(m rawMeta) {
 	p.Keywords = mergeTags(kw)
 	p.subsec = m.str("ExifIFD:SubSecTimeOriginal")
 	p.orientation, _ = strconv.Atoi(m.str("IFD0:Orientation"))
-	if t, ok := parseExifTime(m.str("ExifIFD:DateTimeOriginal", "ExifIFD:CreateDate")); ok {
-		p.Taken = t.Format("2006-01-02T15:04:05")
+	for _, key := range []string{"ExifIFD:DateTimeOriginal", "ExifIFD:CreateDate"} { // either can be there but blank
+		if t, ok := parseExifTime(m.str(key)); ok {
+			p.Taken = t.Format("2006-01-02T15:04:05")
+			break
+		}
 	}
 }
 
@@ -312,7 +352,7 @@ func (p *Photo) problem(s *Settings) string {
 		return "no photographer chosen"
 	}
 	if _, ok := p.day(s); s.Rename && !ok {
-		return "event day unknown"
+		return "no event day. Choose the day, or give it a date during the event"
 	}
 	return ""
 }

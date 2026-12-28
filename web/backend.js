@@ -7,9 +7,13 @@ const Backend = (() => {
   const lower = (s) => s.toLowerCase();
   const extOf = (name) => (/\.[^.]*$/.exec(name) || [""])[0];
   const stem = (name) => name.slice(0, name.length - extOf(name).length);
+  // How the app behaves on this computer. "past" holds earlier names of the
+  // folder for copies, so copies in them are never taken for new photos.
+  const APP = { theme: "system", advance: false, gap: 20, captionTips: true, folder: OUTPUT, past: [] };
+  const isOutput = (name) => [OUTPUT, OLD_OUTPUT, L.settings.app.folder, ...L.settings.app.past].some((x) => lower(x) === lower(name));
   let notify = () => {};
 
-  const L = { settings: null, numbers: {}, dir: null, folder: "", out: null, outName: "", photos: [], ignored: 0, busy: false, stop: false };
+  const L = { settings: null, numbers: {}, dir: null, folder: "", out: null, outFolder: OUTPUT, outName: "", photos: [], ignored: 0, busy: false, stop: false };
 
   // ---------- what is remembered on this device ----------
   let db;
@@ -55,7 +59,7 @@ const Backend = (() => {
     return L.settings.days[dayIndex(ARRIVAL) + n]?.code || "";
   }
   const prefix = (p) => `${L.settings.year}-${L.settings.code}-${day(p)}-P${person(p).number}-`;
-  const problem = (p) => (!person(p) ? "no photographer chosen" : L.settings.rename && !day(p) ? "event day unknown" : "");
+  const problem = (p) => (!person(p) ? "no photographer chosen" : L.settings.rename && !day(p) ? "no event day. Choose the day, or give it a date during the event" : "");
   // Only photos given an activity, a flight or group, or a typed tag are saved.
   function wanted(p) {
     const has = (list, t) => (list || []).some((x) => lower(x) === lower(t));
@@ -91,7 +95,7 @@ const Backend = (() => {
 
   function view() {
     return {
-      settings: structuredClone(L.settings), folder: L.folder, output: L.dir ? L.outName : "", ignored: L.ignored, removable: false,
+      settings: structuredClone(L.settings), version: JSON.parse(document.getElementById("version-data").textContent), folder: L.folder, output: L.dir ? L.outName : "", ignored: L.ignored, removable: false,
       photos: L.photos.map((p) => ({ id: p.id, rel: p.rel, taken: p.taken, caption: p.caption, keywords: p.keywords, edit: structuredClone(p.edit), output: p.output, saved: saved(p) })),
     };
   }
@@ -114,7 +118,7 @@ const Backend = (() => {
     const subs = [];
     for await (const h of dir.values()) {
       if (h.name.startsWith(".") || h.name.startsWith("$")) continue;
-      if (h.kind === "directory") { if (![OUTPUT, OLD_OUTPUT].map(lower).includes(lower(h.name))) subs.push(h); }
+      if (h.kind === "directory") { if (!isOutput(h.name)) subs.push(h); }
       else if (/\.jpe?g$/i.test(h.name)) found.files.push({ handle: h, name: h.name, rel: path + h.name });
       else if (!/\.crswap$/i.test(h.name)) found.ignored++;
     }
@@ -140,7 +144,8 @@ const Backend = (() => {
     const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
     found.files.sort((a, b) => !a.taken - !b.taken || order(a.taken, b.taken) || order(a.subsec, b.subsec) || order(a.rel, b.rel));
     const session = await load("session:" + dir.name);
-    const names = await listing(await existing(dir));
+    const outFolder = L.settings.app.folder;
+    const names = await listing(await existing(dir, outFolder));
     found.files.forEach((p, id) => {
       p.id = id;
       const r = session?.photos[recordKey(p)];
@@ -149,11 +154,11 @@ const Backend = (() => {
       if (r.output && names.has(lower(r.output))) { p.output = r.output; p.print = r.print; }
     });
     clearPictures();
-    Object.assign(L, { dir, folder: dir.name, out: null, outName: `${dir.name}/${OUTPUT}`, photos: found.files, ignored: found.ignored });
+    Object.assign(L, { dir, folder: dir.name, out: null, outFolder, outName: `${dir.name}/${outFolder}`, photos: found.files, ignored: found.ignored });
     L.settings.day = dayIndex(session?.day) >= 0 ? session.day : "";
     return view();
   }
-  const existing = async (dir) => { try { return await dir.getDirectoryHandle(OUTPUT); } catch { return null; } };
+  const existing = async (dir, name) => { try { return await dir.getDirectoryHandle(name); } catch { return null; } };
   async function listing(dir) {
     const names = new Set();
     if (dir) for await (const name of dir.keys()) names.add(lower(name));
@@ -165,12 +170,18 @@ const Backend = (() => {
     if (!dir) return { cancelled: true };
     if (await dir.isSameEntry(L.dir)) throw new Error("Choose a different folder from the originals, so they stay untouched.");
     const inside = await L.dir.resolve(dir);
-    if (inside && inside.join("/") !== OUTPUT) throw new Error("Choose a folder outside the one with the originals.");
+    if (inside && inside.join("/") !== L.outFolder) throw new Error("Choose a folder outside the one with the originals.");
     L.out = dir;
-    L.outName = inside ? `${L.folder}/${OUTPUT}` : dir.name;
+    L.outName = inside ? `${L.folder}/${L.outFolder}` : dir.name;
     for (const p of L.photos) p.output = p.print = "";
     await keepSession();
     return view();
+  }
+
+  const mergeNames = (list, name) => (list.some((x) => lower(x) === lower(name)) ? list : [...list, name]);
+  async function clear() {
+    if (L.busy) throw new Error("Wait for the current job to finish first.");
+    await request((await store("readwrite")).clear());
   }
 
   // ---------- changes ----------
@@ -188,6 +199,10 @@ const Backend = (() => {
     if (s.days.filter((d) => d.code === ARRIVAL).length !== 1) throw new Error(`Keep exactly one ${ARRIVAL} line, because it marks arrival day.`);
     if (dayIndex(s.day, s) < 0) s.day = "";
     for (const k of ["baseTags", "activities", "units"]) s[k] = mergeTags(s[k]);
+    const was = L.settings.app;
+    s.app.folder = s.app.folder.trim();
+    if (!s.app.folder || /[\\/:*?"<>|\x00-\x1f]|^\.|\.$|^\$|^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s.app.folder)) throw new Error('The folder for saved copies needs a name that works on every computer, without \\ / : * ? " < > | or a dot at either end.');
+    s.app.past = mergeNames(was.past, was.folder).filter((x) => lower(x) !== lower(s.app.folder));
     L.settings = s;
     await keep("settings", { ...s, day: "" });
     if (L.dir) await keepSession();
@@ -219,7 +234,7 @@ const Backend = (() => {
     const started = performance.now();
     const res = { saved: 0, unchanged: 0, removed: 0, stopped: false, failures: [], output: L.outName };
     try {
-      const out = L.out || (await L.dir.getDirectoryHandle(OUTPUT, { create: true }).catch((e) => { throw new Error(`Couldn’t create the “${OUTPUT}” folder: ${reason(e)}.`); }));
+      const out = L.out || (await L.dir.getDirectoryHandle(L.outFolder, { create: true }).catch((e) => { throw new Error(`Couldn’t create the “${L.outFolder}” folder: ${reason(e)}.`); }));
       const jobs = await plan(out, res);
       await keep("numbers", L.numbers);
       await keepSession();
@@ -339,12 +354,13 @@ const Backend = (() => {
 
   async function start() {
     const preset = JSON.parse(document.getElementById("preset").textContent);
-    L.settings = { ...preset, ...(await load("settings")), day: "" };
+    const kept = await load("settings");
+    L.settings = { ...preset, ...kept, app: { ...APP, ...kept?.app }, day: "" };
     L.numbers = (await load("numbers")) || {};
     return view();
   }
   return {
-    start, open, chooseOutput, putSettings, putEdits, save, view, thumb, full, mergeTags, cameraNumber,
+    start, open, clear, chooseOutput, putSettings, putEdits, save, view, thumb, full, mergeTags, cameraNumber,
     stop: () => { L.stop = true; }, busy: () => L.busy, onProgress: (fn) => { notify = fn; },
   };
 })();

@@ -18,6 +18,7 @@
     <div id="railEnd">
       <button id="open">Open folder…</button>
       <button id="setup">Event Configuration…</button>
+      <button id="appSettings">App Settings…</button>
       <div id="saving" hidden><span id="savingText"></span><button id="stop">Stop</button><progress id="savingBar"></progress></div>
       <button id="save" class="primary mid" disabled></button>
     </div>
@@ -34,7 +35,7 @@
       <h1>Open a day’s photos to start</h1>
       <p>Pick the folder you copied from the camera. If it’s in Downloads or Documents, give the photos a folder of their own there, because Chrome won’t open those two directly. Photos are grouped by when they were taken, so you can tag a whole activity at once.</p>
       <button id="open2" class="primary">Open folder…</button>
-      <p class="quiet">Your originals are never changed, and photos never leave this device. Press Save to put copies of the tagged ones in a “Tagged Photos” folder inside the one you pick. This trial handles JPG photos only.</p>
+      <p class="quiet">Your originals are never changed, and photos never leave this device. Press Save to put copies of the tagged ones in a “<span class="saveFolder">Tagged Photos</span>” folder inside the one you pick. This trial handles JPG photos only.</p>
     </div>
   </section>
   <aside id="panel" hidden>
@@ -107,6 +108,31 @@
     <p id="setupError" class="error" role="alert"></p>
     <div class="actions"><button type="button" id="setupCancel">Cancel</button><button class="primary">Save configuration</button></div>
   </form>
+</dialog>
+<dialog id="appDialog">
+  <form id="appForm">
+    <h2>App Settings</h2>
+    <p class="quiet">These are for this computer only. They aren’t part of an event, so exports leave them out.</p>
+    <div class="two">
+      <label>Appearance <select name="theme"><option value="system">Same as this computer</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      <label>Start a new group after <select name="gap"><option value="5">5 quiet minutes</option><option value="10">10 quiet minutes</option><option value="20">20 quiet minutes</option><option value="30">30 quiet minutes</option><option value="60">1 quiet hour</option><option value="120">2 quiet hours</option></select></label>
+    </div>
+    <label class="check"><input type="checkbox" name="advance"> Move to the next photo after tagging one</label>
+    <label class="check"><input type="checkbox" name="captionTips"> Show Civil Air Patrol caption reminders</label>
+    <label>Folder for saved copies <input name="folder" maxlength="80" autocomplete="off"></label>
+    <p class="quiet">Used from the next folder you open. Folders with this name are treated as saved copies, so photos already in them aren’t shown.</p>
+    <details><summary>Keyboard shortcuts</summary><dl><dt>N</dt><dd>Select the untagged photos in the next group</dd><dt>1 to 9, 0</dt><dd>Activity tag on or off</dd><dt>Shift + 1 to 9</dt><dd>Flight or group tag on or off</dd><dt>C</dt><dd>Write a caption (Esc when done)</dd><dt>X</dt><dd>Skip or include the photo</dd><dt>Enter</dt><dd>Large view</dd><dt>Arrow keys</dt><dd>Move between photos</dd><dt>Shift + arrow keys</dt><dd>Select a range</dd><dt>Ctrl + A</dt><dd>Select all</dd><dt>Ctrl + Z</dt><dd>Undo</dd><dt>Ctrl + S</dt><dd>Save tagged photos</dd></dl></details>
+    <p class="quiet">Version <span id="version"></span></p>
+    <p id="appError" class="error" role="alert"></p>
+    <div class="actions"><button type="button" id="clearData">Clear saved data…</button><button type="button" id="appCancel">Cancel</button><button class="primary">Save settings</button></div>
+  </form>
+</dialog>
+<dialog id="clearDialog">
+  <h2>Clear saved data on this computer?</h2>
+  <p>This removes the event configuration, photographers’ names, app settings, and the tags and captions remembered for every folder. It can’t be undone.</p>
+  <p>Photos and saved copies aren’t touched. If you open a folder again, its photos will be untagged, and saving them again makes extra copies.</p>
+  <p id="clearError" class="error" role="alert"></p>
+  <div class="actions"><button id="clearCancel">Cancel</button><button id="clearConfirm" class="primary">Clear saved data</button></div>
 </dialog>
 <dialog id="resultDialog"><h2 id="resultTitle"></h2><div id="resultBody"></div><div class="actions"><button id="resultClose" class="primary">Close</button></div></dialog>
 <!--scripts-->

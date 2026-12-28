@@ -1,6 +1,7 @@
-/* Colors follow the computer's light or dark setting. */
-:root{--bg:#f4f6f9;--rail:#e9edf3;--card:#fff;--line:#d5dce6;--text:#17202e;--quiet:#566376;--blue:#1f56b5;--on:#fff;--soft:#dce7fa;--ok:#1c7a4a;--warn:#8f4b00;--bad:#b3261e;--shadow:0 1px 2px #1b2a4414;color-scheme:light}
-@media(prefers-color-scheme:dark){:root{--bg:#161a21;--rail:#1c212a;--card:#242a35;--line:#3a4352;--text:#e9edf3;--quiet:#a2adbd;--blue:#7eabff;--on:#0d1a33;--soft:#2a3b5c;--ok:#74d3a0;--warn:#f0b365;--bad:#ff9d92;--shadow:none;color-scheme:dark}}
+/* Colors follow the computer's light or dark setting, unless App Settings picks one. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f9,#161a21);--rail:light-dark(#e9edf3,#1c212a);--card:light-dark(#fff,#242a35);--line:light-dark(#d5dce6,#3a4352);--text:light-dark(#17202e,#e9edf3);--quiet:light-dark(#566376,#a2adbd);--blue:light-dark(#1f56b5,#7eabff);--on:light-dark(#fff,#0d1a33);--soft:light-dark(#dce7fa,#2a3b5c);--ok:light-dark(#1c7a4a,#74d3a0);--warn:light-dark(#8f4b00,#f0b365);--bad:light-dark(#b3261e,#ff9d92);--shadow:0 1px 2px light-dark(#1b2a4414,transparent)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0}
@@ -116,6 +117,13 @@ dialog .actions{position:sticky;bottom:-20px;margin-bottom:-20px;padding:12px 0 
 .setupHead h2{margin-right:auto}
 #setupNote{color:var(--ok);margin:8px 0 0}
 #setupNote:empty{display:none}
+#appDialog,#clearDialog{width:min(560px,94vw)}
+dialog .two{margin-bottom:4px}
+dialog .two label{font-size:inherit;color:inherit}
+#appForm details{margin-top:14px}
+#appForm summary{cursor:pointer}
+#appForm dl{margin-top:8px;font-size:13px}
+#clearData{margin-right:auto;color:var(--bad)}
 .error{color:var(--bad);margin:8px 0 0}
 #resultBody ul{padding-left:18px;max-height:240px;overflow:auto}
 #progress{position:fixed;inset:0;display:grid;place-items:center;z-index:20}

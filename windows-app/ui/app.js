@@ -20,6 +20,7 @@ let sending = Promise.resolve();
 let edits = 0;            // counts changes, to spot any made during a save
 let saving = false;
 let lastRough = "";       // offered again for the next undated photos
+let roughTyped = false;   // a rough date has been typed but not set yet
 
 // ---------- server ----------
 async function call(path, body) {
@@ -78,7 +79,11 @@ function dayOf(p) {
   const code = p.edit.day || S.settings.day || dateDay(p);
   return dayIndex(code) < 0 ? "" : code;
 }
-const problemOf = (p) => (!whoOf(p) ? "no photographer" : S.settings.rename && !dayOf(p) ? "no day" : "");
+const problemOf = (p) => (!whoOf(p) ? "no photographer" : S.settings.rename && !dayOf(p) ? noDay(p) : "");
+const noDay = (p) =>
+  !S.settings.arrival ? "no day. Choose the day, or set the arrival date in Event Configuration."
+  : !when(p) ? "no date. Set a rough date, or choose the day."
+  : `its date, ${shortDate(when(p))}, isn’t one of the event’s days. Correct the date, or choose the day.`;
 // Tagged means an activity, a flight or group, or a tag typed here. Other
 // keywords the camera or another program left in the file don't count.
 const isTagged = (p) => tagsOf(p).some((t) => has(p.edit.tags, t) || has(S.settings.activities, t) || has(S.settings.units, t));
@@ -89,7 +94,7 @@ const when = (p) => p.taken || p.edit.taken || "";
 
 // ---------- drawing ----------
 const time = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-const GAP = 20 * 60e3; // a quiet spell this long starts a new group
+const gap = () => S.settings.app.gap * 60e3; // a quiet spell this long starts a new group
 
 const span = (a, b) => [...new Set([time(when(a)), time(when(b))])].join(" to ");
 const shortDate = (t) => new Date(t).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
@@ -104,7 +109,7 @@ function regroup() {
   for (const p of order) {
     const t = when(p) ? Date.parse(when(p)) : null;
     const g = groups.at(-1);
-    const split = !g || (t === null) !== (last === null) || (t !== null && (t - last > GAP || when(p).slice(0, 10) !== g.date));
+    const split = !g || (t === null) !== (last === null) || (t !== null && (t - last > gap() || when(p).slice(0, 10) !== g.date));
     if (split) groups.push({ ids: [p.id], date: when(p).slice(0, 10) });
     else g.ids.push(p.id);
     last = t;
@@ -319,7 +324,7 @@ function drawPanel() {
     b.setAttribute("aria-pressed", n === ps.length ? "true" : n ? "mixed" : "false");
     if (key) b.append(el("kbd", "", key));
     b.append(t);
-    b.onclick = () => toggleTag(t);
+    b.onclick = () => tagAndMove(t);
     return b;
   };
   $("activities").replaceChildren(...S.settings.activities.map((t, i) => chip(t, i < 10 ? String((i + 1) % 10) : "")));
@@ -334,7 +339,7 @@ function drawPanel() {
   }
   checkCaption();
   $("rough").hidden = ps.some((p) => p.taken);
-  if (document.activeElement !== $("roughDate")) $("roughDate").value = same(ps, (p) => p.edit.taken || "") || lastRough;
+  if (document.activeElement !== $("roughDate") && !roughPending()) $("roughDate").value = same(ps, (p) => p.edit.taken || "") || lastRough;
   const all = (fn) => same(ps, fn) ?? "";
   options($("selPhotographer"), [[0, "Same as folder"], ...people()], all((p) => p.edit.photographer || 0));
   options($("selDay"), [["", "Same as folder"], ...days()], same(ps, (p) => p.edit.day || "") ?? "mixed");
@@ -351,7 +356,7 @@ const style = [
   [/(?<!auxiliary )\bAirm[ae]n\b/, "Use “auxiliary airman,” in lowercase."],
 ];
 function checkCaption() {
-  const hit = style.find(([re]) => re.test($("caption").value));
+  const hit = S.settings.app.captionTips && style.find(([re]) => re.test($("caption").value));
   $("captionHint").textContent = hit ? hit[1] : "";
   $("captionHint").classList.toggle("warn", !!hit);
 }
@@ -400,12 +405,40 @@ function toggleTag(tag) {
     return e;
   });
 }
-function setRough() {
+// Half a date, such as one with no time, reads as empty but is marked as bad.
+const roughHalf = () => $("roughDate").validity.badInput;
+const roughPending = () => roughTyped || roughHalf();
+// Returns false, and says why, when what was typed can't be used.
+function applyRough() {
   const v = $("roughDate").value.slice(0, 16);
-  if (v && +v.slice(0, 4) < 2000) return toast("Check the year.");
-  if (v) lastRough = v;
-  change([...sel], (e) => ({ ...e, taken: v }));
-  $("grid").focus();
+  if (roughHalf()) toast("The rough date wasn’t set. It needs a full date and a time, including AM or PM.", 7000);
+  else if (v && (+v.slice(0, 4) < 2000 || v.indexOf("-") !== 4)) toast("The rough date wasn’t set. Check the year.", 7000);
+  else {
+    roughTyped = false;
+    if (v) lastRough = v;
+    change([...sel], (e) => ({ ...e, taken: v }));
+    return true;
+  }
+  return false;
+}
+// With the app setting on, tagging a single photo goes on to the next one.
+// Taking a tag off stays put.
+function tagAndMove(...tags) {
+  const adding = sel.size === 1 && tags.some((t) => !chosen().every((p) => has(tagsOf(p), t)));
+  for (const t of tags) toggleTag(t);
+  if (adding && S.settings.app.advance) move(1);
+}
+function setRough() { if (applyRough()) $("grid").focus(); }
+// Keeps a date that was typed without pressing Set. A date that was only
+// offered, not typed, is never applied.
+function commitRough() {
+  if (!sel.size || $("rough").hidden || !roughPending()) return true;
+  return applyRough();
+}
+function forgetRough() {
+  roughTyped = false;
+  $("roughDate").value = "2000-01-01T00:00"; // clears a half-typed date, which "" alone doesn't
+  $("roughDate").value = "";
 }
 function commitCaption() {
   const v = $("caption").value;
@@ -421,6 +454,8 @@ function toggleSkip() {
 // ---------- selecting ----------
 function select(ids, at, keepAnchor) {
   commitCaption();
+  commitRough();
+  forgetRough();
   if (document.activeElement === $("caption")) $("caption").blur();
   for (const id of sel) tiles.get(id)?.classList.remove("sel");
   sel = new Set(ids);
@@ -487,7 +522,9 @@ function closeViewer() { $("viewer").hidden = true; $("big").removeAttribute("sr
 function load(state, keep) {
   $("toast").hidden = true;
   S = state;
-  if (!keep) { sel.clear(); cursor = anchor = -1; undo = []; filter = "all"; }
+  if (!keep) { forgetRough(); sel.clear(); cursor = anchor = -1; undo = []; filter = "all"; }
+  document.documentElement.dataset.theme = S.settings.app.theme;
+  for (const e of document.querySelectorAll(".saveFolder")) e.textContent = S.settings.app.folder;
   $("empty").hidden = !!S.folder;
   $("nextGroup").hidden = !S.folder;
   $("size").value = 9 - S.settings.columns;
@@ -500,6 +537,7 @@ function load(state, keep) {
 async function openFolder(path = "") {
   showProgress(path ? "Reading photos" : "Choose a folder in the window that opened");
   try {
+    commitRough();
     await sending;
     const s = await call("/api/open", { path });
     if (!s.cancelled) {
@@ -519,12 +557,13 @@ async function putSettings(patch) {
 }
 async function save() {
   commitCaption();
+  if (!commitRough()) return;
   await sending;
   if (saving) return;
   if ($("save").disabled) return toast(S.folder ? "Tag the photos you want to save first." : "Open a folder first.");
   const picked = S.photos.filter(isPicked), stuck = picked.filter(problemOf);
   if (stuck.length && stuck.length === picked.length)
-    return toast(whoOf(stuck[0]) ? "Choose the day on the left first, or set the arrival date in Event Configuration." : "Choose the photographer on the left first.", 6000);
+    return toast(whoOf(stuck[0]) ? `Can’t save yet: ${problemOf(stuck[0])}` : "Choose the photographer on the left first.", 7000);
   saving = true;
   $("savingText").textContent = "Saving";
   $("savingBar").removeAttribute("value");
@@ -688,7 +727,36 @@ async function importSetup(file) {
   } catch (e) { $("setupError").textContent = e.message; }
 }
 
+// ---------- app settings ----------
+const appForm = $("appForm");
+function openApp() {
+  const a = S.settings.app;
+  for (const k of ["theme", "gap", "folder"]) appForm.elements[k].value = a[k];
+  for (const k of ["advance", "captionTips"]) appForm.elements[k].checked = a[k];
+  $("version").textContent = S.version;
+  $("appError").textContent = "";
+  $("appDialog").showModal();
+}
+appForm.onsubmit = async (ev) => {
+  ev.preventDefault();
+  const f = appForm.elements;
+  const app = { ...S.settings.app, theme: f.theme.value, gap: +f.gap.value, folder: f.folder.value.trim(), advance: f.advance.checked, captionTips: f.captionTips.checked };
+  try { await putSettings({ app }); $("appDialog").close(); } catch (e) { $("appError").textContent = e.message; }
+};
+async function clearData() {
+  try {
+    await sending;
+    await call("/api/clear", {});
+    location.reload();
+  } catch (e) { $("clearError").textContent = e.message; }
+}
+
 // ---------- events ----------
+$("appSettings").onclick = openApp;
+$("appCancel").onclick = () => $("appDialog").close();
+$("clearData").onclick = () => { $("clearError").textContent = ""; $("clearDialog").showModal(); };
+$("clearCancel").onclick = () => $("clearDialog").close();
+$("clearConfirm").onclick = clearData;
 $("open").onclick = $("open2").onclick = () => openFolder();
 $("setup").onclick = openSetup;
 $("setupCancel").onclick = () => $("setupDialog").close();
@@ -713,6 +781,7 @@ $("skip").onclick = toggleSkip;
 $("size").oninput = (e) => $("grid").style.setProperty("--columns", 9 - e.target.value);
 $("size").onchange = (e) => putSettings({ columns: 9 - e.target.value }).catch(report);
 $("roughSet").onclick = setRough;
+$("roughDate").oninput = () => (roughTyped = true);
 $("roughDate").onkeydown = (e) => { if (e.key === "Enter") setRough(); };
 $("big").onerror = () => { if ($("big").getAttribute("src")) { $("big").hidden = true; $("bigError").hidden = false; } };
 $("filters").onclick = (e) => { if (e.target.dataset.f) { filter = e.target.dataset.f; drawGrid(); redraw(); } };
@@ -723,8 +792,7 @@ $("caption").onblur = commitCaption;
 $("caption").onkeydown = (e) => { if (e.key === "Enter" && e.ctrlKey) $("grid").focus(); };
 $("newTag").onkeydown = (e) => {
   if (e.key !== "Enter") return;
-  for (const t of e.target.value.split(";").map((x) => x.trim()).filter(Boolean))
-    if (!chosen().every((p) => has(tagsOf(p), t))) toggleTag(t);
+  tagAndMove(...e.target.value.split(";").map((x) => x.trim()).filter((t) => t && !chosen().every((p) => has(tagsOf(p), t))));
   e.target.value = "";
 };
 $("grid").onmousedown = (e) => { if (e.shiftKey) e.preventDefault(); };
@@ -757,7 +825,7 @@ document.onkeydown = (e) => {
   else if (ctrl || e.altKey) used = false;
   else if (digit) {
     const i = (+digit[1] + 9) % 10, t = (e.shiftKey ? S.settings.units : S.settings.activities)[i];
-    if (t && sel.size) toggleTag(t);
+    if (t && sel.size) tagAndMove(t);
   } else if (e.key === "ArrowRight") move(1, e.shiftKey);
   else if (e.key === "ArrowLeft") move(-1, e.shiftKey);
   else if (e.key === "ArrowDown") $("viewer").hidden ? rowStep(1) : move(1);

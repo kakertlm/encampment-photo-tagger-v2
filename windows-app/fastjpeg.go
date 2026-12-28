@@ -92,8 +92,9 @@ type blockEntry struct {
 	err   error
 }
 
-// fastCopy writes dst from src with the given metadata.
-func (l *library) fastCopy(src, dst string, args []string) error {
+// fastCopy writes dst from src with the given metadata. With repair, damaged
+// camera details that no program could read are left out of the copy.
+func (l *library) fastCopy(src, dst string, args []string, repair bool) error {
 	in, err := os.ReadFile(src)
 	if err != nil {
 		return err
@@ -142,7 +143,7 @@ func (l *library) fastCopy(src, dst string, args []string) error {
 		jfif = nil // only a new EXIF block takes its resolution from here
 		var exifArgs map[string]string
 		exifArgs, blockArgs = splitArgs(args)
-		payload, err := editExif(exifSeg[4+len(exifHeader):], exifArgs)
+		payload, err := editExif(exifSeg[4+len(exifHeader):], exifArgs, repair)
 		if err != nil {
 			return err
 		}
@@ -272,8 +273,9 @@ var ifd0Tags = map[string]uint16{
 }
 
 type tiff struct {
-	b     []byte
-	order binary.ByteOrder
+	b      []byte
+	order  binary.ByteOrder
+	repair bool
 }
 
 var typeSize = [...]int{0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4}
@@ -303,6 +305,9 @@ func (t *tiff) readIFD(at int) (entries []ifdEntry, next uint32, err error) {
 func (t *tiff) wipe(e ifdEntry) error {
 	typ, count := int(t.order.Uint16(e.raw[2:])), int(t.order.Uint32(e.raw[4:]))
 	if typ == 0 || typ >= len(typeSize) || count > len(t.b) {
+		if t.repair {
+			return nil // it points nowhere, so there is nothing to clear
+		}
 		return errSlowPath
 	}
 	size := typeSize[typ] * count
@@ -311,6 +316,9 @@ func (t *tiff) wipe(e ifdEntry) error {
 	}
 	at := int(t.order.Uint32(e.raw[8:]))
 	if at < 8 || at+size > len(t.b) {
+		if t.repair {
+			return nil
+		}
 		return errSlowPath
 	}
 	clear(t.b[at : at+size])
@@ -371,11 +379,11 @@ func (t *tiff) align() {
 	}
 }
 
-func editExif(block []byte, values map[string]string) ([]byte, error) {
+func editExif(block []byte, values map[string]string, repair bool) ([]byte, error) {
 	if len(block) < 8 {
 		return nil, errSlowPath
 	}
-	t := &tiff{b: bytes.Clone(block)}
+	t := &tiff{b: bytes.Clone(block), repair: repair}
 	switch string(block[:4]) {
 	case "II*\x00":
 		t.order = binary.LittleEndian
@@ -386,10 +394,18 @@ func editExif(block []byte, values map[string]string) ([]byte, error) {
 	}
 	ifd0, next, err := t.readIFD(int(t.order.Uint32(t.b[4:])))
 	if err != nil {
-		return nil, err
+		if !repair {
+			return nil, err
+		}
+		t.b, ifd0, next = t.b[:8:8], nil, 0
 	}
 	var sub []ifdEntry
 	var subNext uint32
+	if at := slices.IndexFunc(ifd0, func(e ifdEntry) bool { return e.tag == exifPointer }); repair && at >= 0 {
+		if _, _, err := t.readIFD(int(t.order.Uint32(ifd0[at].raw[8:]))); err != nil {
+			ifd0 = slices.Delete(ifd0, at, at+1)
+		}
+	}
 	if at := slices.IndexFunc(ifd0, func(e ifdEntry) bool { return e.tag == exifPointer }); at >= 0 {
 		if sub, subNext, err = t.readIFD(int(t.order.Uint32(ifd0[at].raw[8:]))); err != nil {
 			return nil, err
