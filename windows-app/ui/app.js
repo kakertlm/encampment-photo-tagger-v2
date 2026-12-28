@@ -1,0 +1,674 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+
+let S = { settings: {}, photos: [], folder: "" };
+let sel = new Set();      // ids of selected photos
+let cursor = -1;          // last photo touched
+let anchor = -1;          // where a Shift selection starts
+let filter = "all";
+let groups = [];          // [{ids}] in display order
+let shown = [];           // ids in display order after filtering
+let tiles = new Map();    // id -> element
+let undo = [];
+let sending = Promise.resolve();
+let edits = 0;            // counts changes, to spot any made during a save
+let saving = false;
+let lastRough = "";       // offered again for the next undated photos
+
+// ---------- server ----------
+async function call(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return j;
+}
+const report = (e) => toast(e instanceof TypeError ? "The app has stopped. Close this window and start it again." : e.message, 7000);
+
+let toastTimer;
+function toast(text, ms = 3500) {
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($("toast").hidden = true), ms);
+}
+
+new EventSource("/api/events").onmessage = (m) => {
+  const { kind, data } = JSON.parse(m.data);
+  if (kind === "saving") {
+    $("savingText").textContent = `Saving ${data.done} of ${data.total}`;
+    $("savingBar").max = data.total;
+    $("savingBar").value = data.done;
+    return;
+  }
+  if ($("progress").hidden) return;
+  $("progressText").textContent = `Reading photos: ${data.done} of ${data.total}`;
+  $("progressBar").max = data.total;
+  $("progressBar").value = data.done;
+};
+function showProgress(text) {
+  $("progressText").textContent = text;
+  $("progressBar").removeAttribute("value");
+  $("progress").hidden = false;
+}
+
+// ---------- rules shared with the server ----------
+const low = (s) => s.toLowerCase();
+const has = (list, t) => (list || []).some((x) => low(x) === low(t));
+const drop = (list, t) => (list || []).filter((x) => low(x) !== low(t));
+function tagsOf(p) {
+  const kept = p.keywords.filter((k) => !has(p.edit.removed, k));
+  return [...(p.edit.tags || []), ...kept.filter((k) => !has(p.edit.tags, k))].filter((t) => !has(S.settings.baseTags, t));
+}
+const captionOf = (p) => p.edit.caption ?? p.caption;
+const whoOf = (p) => S.settings.photographers.find((x) => x.number === (p.edit.photographer || S.settings.current));
+const arrivalCode = "D0";
+const dayIndex = (code) => S.settings.days.findIndex((d) => d.code === code);
+function dateDay(p) {
+  if (!S.settings.arrival || !when(p)) return "";
+  const n = Math.round((Date.parse(when(p).slice(0, 10)) - Date.parse(S.settings.arrival)) / 864e5);
+  return S.settings.days[dayIndex(arrivalCode) + n]?.code || "";
+}
+function dayOf(p) {
+  const code = p.edit.day || S.settings.day || dateDay(p);
+  return dayIndex(code) < 0 ? "" : code;
+}
+const problemOf = (p) => (!whoOf(p) ? "no photographer" : S.settings.rename && !dayOf(p) ? "no day" : "");
+const isTagged = (p) => S.settings.activities.some((a) => has(tagsOf(p), a));
+
+const when = (p) => p.taken || p.edit.taken || "";
+
+// ---------- drawing ----------
+const time = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const GAP = 20 * 60e3; // a quiet spell this long starts a new group
+
+const span = (a, b) => [...new Set([time(when(a)), time(when(b))])].join(" to ");
+const shortDate = (t) => new Date(t).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+
+function regroup() {
+  groups = [];
+  let last = null;
+  const order = [...S.photos].sort((a, b) => {
+    const x = when(a), y = when(b);
+    return x === y ? a.id - b.id : !x ? 1 : !y ? -1 : Date.parse(x) - Date.parse(y) || a.id - b.id;
+  });
+  for (const p of order) {
+    const t = when(p) ? Date.parse(when(p)) : null;
+    const g = groups.at(-1);
+    const split = !g || (t === null) !== (last === null) || (t !== null && (t - last > GAP || when(p).slice(0, 10) !== g.date));
+    if (split) groups.push({ ids: [p.id], date: when(p).slice(0, 10) });
+    else g.ids.push(p.id);
+    last = t;
+  }
+}
+const visible = (p) =>
+  filter === "all" ? true : filter === "skipped" ? p.edit.skip : !p.edit.skip && (filter === "untagged" ? !isTagged(p) : !!problemOf(p));
+
+function drawGrid() {
+  tiles.clear();
+  nearby.disconnect();
+  wanted.clear();
+  shown = [];
+  const frag = document.createDocumentFragment();
+  groups.forEach((g, i) => {
+    const ids = g.ids.filter((id) => visible(S.photos[id]));
+    if (!ids.length) return;
+    shown.push(...ids);
+    const box = el("section", "group");
+    const first = S.photos[ids[0]], last = S.photos[ids.at(-1)];
+    const h = el("h4");
+    h.dataset.group = i;
+    h.append(when(first) ? `${shortDate(when(first))}, ${span(first, last)}` : "No date");
+    h.append(el("span", "", `${ids.length} photo${ids.length > 1 ? "s" : ""}`), el("span", "pick", "Select group"));
+    const wrap = el("div", "tiles");
+    for (const id of ids) wrap.append(makeTile(S.photos[id]));
+    box.append(h, wrap);
+    frag.append(box);
+  });
+  if (!shown.length) frag.append(el("p", "quiet", filter === "untagged" ? "Every photo has an activity tag." : "Nothing here."));
+  $("grid").replaceChildren(frag);
+  sel = new Set([...sel].filter((id) => tiles.has(id)));
+  for (const id of sel) tiles.get(id).classList.add("sel");
+}
+// Thumbnails load a few at a time, and one at a time during a save, so they
+// never hold up saving or tagging.
+const wanted = new Set(), loading = new Set();
+const nearby = new IntersectionObserver((seen) => {
+  for (const { target, isIntersecting } of seen) {
+    const img = target.querySelector("img[data-src]");
+    if (!img) nearby.unobserve(target);
+    else if (isIntersecting) wanted.add(img);
+    else wanted.delete(img);
+  }
+  loadThumbs();
+}, { root: $("grid"), rootMargin: "400px 0px" });
+function loadThumbs() {
+  for (const img of wanted) {
+    if (loading.size >= (saving ? 1 : 3)) return;
+    wanted.delete(img);
+    if (!img.isConnected || !img.dataset.src) continue;
+    loading.add(img);
+    img.src = img.dataset.src;
+    delete img.dataset.src;
+  }
+}
+function thumbDone(img) {
+  loading.delete(img);
+  loadThumbs();
+}
+function makeTile(p) {
+  const t = el("div", "tile");
+  t.dataset.id = p.id;
+  const pic = el("div", "pic");
+  const img = el("img");
+  img.alt = p.rel;
+  img.draggable = false;
+  img.dataset.src = `/thumb/${p.id}?f=${encodeURIComponent(S.folder)}`;
+  img.onload = () => thumbDone(img);
+  img.onerror = () => { thumbDone(img); pic.replaceChildren(`No preview (${p.rel.split(".").pop().toUpperCase()})`); };
+  pic.append(img);
+  nearby.observe(t);
+  t.append(pic, el("div", "meta"));
+  tiles.set(p.id, t);
+  drawTile(p);
+  return t;
+}
+function drawTile(p) {
+  const t = tiles.get(p.id);
+  if (!t) return;
+  const tags = el("span", "tags", tagsOf(p).join(", "));
+  tags.title = tags.textContent;
+  const name = el("span", "name", p.saved ? p.output : p.rel.split("/").pop());
+  name.title = p.rel;
+  t.querySelector(".meta").replaceChildren(name, tags);
+  t.classList.toggle("skip", !!p.edit.skip);
+  t.querySelector(".badge")?.remove();
+  const b = p.edit.skip ? ["skipped", "Skipped"] : p.saved ? ["saved", "Saved"] : captionOf(p) ? ["", "Caption"] : null;
+  if (b) t.append(el("span", "badge " + b[0], b[1]));
+}
+
+function options(select, list, value) {
+  select.replaceChildren(...list.map(([v, label]) => new Option(label, v)));
+  select.value = String(value);
+}
+const people = () => S.settings.photographers.map((p) => [p.number, `P${p.number} ${p.name}`]);
+function dayDate(i) {
+  if (!S.settings.arrival) return "";
+  const date = (at) => {
+    const d = new Date(S.settings.arrival + "T12:00");
+    d.setDate(d.getDate() + at - dayIndex(arrivalCode));
+    return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  };
+  const last = S.settings.days.findLastIndex((d) => d.code === S.settings.days[i].code);
+  return `, ${date(i)}${last > i ? ` to ${date(last)}` : ""}`;
+}
+// A code shared by several dates is one choice.
+const days = () => S.settings.days.map((d, i) => [d.code, `${d.code} ${d.name}${dayDate(i)}`]).filter(([code], i) => dayIndex(code) === i);
+
+function drawTop() {
+  const live = S.photos.filter((p) => !p.edit.skip);
+  const pending = live.filter((p) => !p.saved).length;
+  $("folderName").textContent = S.folder ? S.folder.split(/[\\/]/).filter(Boolean).pop() : "No folder open";
+  $("where").title = S.folder;
+  drawTimeline();
+  $("folderInfo").textContent = S.folder ? `${S.photos.length} photos` + (S.ignored ? `, ${S.ignored} other file${S.ignored === 1 ? "" : "s"} left alone` : "") : "";
+  options($("photographer"), [[0, "Choose…"], ...people()], S.settings.current);
+  $("photographer").classList.toggle("need", !whoOf({ edit: {} }));
+  options($("day"), [["", S.settings.arrival ? "From photo dates" : "Choose…"], ...days()], S.settings.day);
+  $("day").classList.toggle("need", S.settings.rename && !S.settings.day && !S.settings.arrival);
+  $("save").disabled = saving || !live.length;
+  $("open").disabled = saving;
+  $("save").replaceChildren(pending ? `Save ${pending} cop${pending === 1 ? "y" : "ies"}` : "Save copies", el("kbd", "", "Ctrl+S"));
+  const n = { all: S.photos.length, untagged: live.filter((p) => !isTagged(p)).length, skipped: S.photos.length - live.length, problem: live.filter(problemOf).length };
+  const names = { all: "All", untagged: "No activity yet", skipped: "Skipped", problem: "Can’t save yet" };
+  for (const b of $("filters").children) {
+    const f = b.dataset.f;
+    b.textContent = `${names[f]} ${n[f]}`;
+    b.classList.toggle("on", f === filter);
+    b.hidden = f === "problem" && !n.problem && filter !== "problem";
+  }
+  const c = $("common");
+  c.replaceChildren();
+  for (const [k, v] of [["Title", S.settings.title], ["Tags", S.settings.baseTags.join("; ")], ["Comments", S.settings.comments], ["Copyright", S.settings.copyright], ["Copies go to", S.output]]) {
+    if (!v) continue;
+    const dd = el("dd", "", v);
+    if (k === "Copies go to") {
+      const b = el("button", "", "Change…");
+      b.onclick = chooseOutput;
+      if (S.removable) dd.append(el("p", "warn", "This is a memory card or USB drive. Saving is quicker to a folder on this computer."));
+      dd.append(el("br"), b);
+    }
+    c.append(el("dt", "", k), dd);
+  }
+}
+
+function drawTimeline() {
+  const oneDate = new Set(groups.map((g) => g.date).filter(Boolean)).size < 2;
+  $("timeline").replaceChildren(...groups.map((g, i) => {
+    const ps = g.ids.map((id) => S.photos[id]);
+    const live = ps.filter((p) => !p.edit.skip);
+    const left = live.filter((p) => !isTagged(p)).length;
+    const names = S.settings.activities.filter((a) => live.some((p) => has(tagsOf(p), a)));
+    const [state, cls] = !g.date ? ["Set a rough date", "warn"] : !live.length ? ["Skipped", ""] :
+      live.every((p) => p.saved) ? [left ? `Saved, ${left} without an activity` : "Saved", "ok"] : left ? [left === live.length ? "No activity yet" : `${left} left to tag`, ""] : [names.join(", "), ""];
+    const b = el("button", g.ids.includes(cursor) ? "on" : "");
+    b.append(el("b", "", g.date ? (oneDate ? "" : `${shortDate(g.date + "T12:00")}, `) + span(ps[0], ps.at(-1)) : "No date"), el("span", "", ps.length), el("span", "state " + cls, state));
+    b.onclick = () => goTo(i);
+    return b;
+  }));
+}
+function goTo(i) {
+  if (!groups[i].ids.some((id) => tiles.has(id))) { filter = "all"; drawGrid(); }
+  const ids = groups[i].ids.filter((id) => tiles.has(id));
+  select(ids, ids[0]);
+  tiles.get(ids[0]).closest(".group").scrollIntoView({ block: "start" });
+  $("grid").focus();
+}
+
+const chosen = () => [...sel].map((id) => S.photos[id]);
+function same(list, fn) {
+  const first = fn(list[0]);
+  return list.every((p) => fn(p) === first) ? first : undefined;
+}
+function drawPanel() {
+  const ps = chosen();
+  $("editor").hidden = !ps.length;
+  $("outName").hidden = true;
+  if (!ps.length) {
+    $("selTitle").textContent = "Nothing selected";
+    $("selInfo").textContent = "Click a group heading to select everything in it, or click photos. Hold Ctrl to add photos, or Shift for a range.";
+    return;
+  }
+  $("selTitle").textContent = ps.length === 1 ? ps[0].rel.split("/").pop() : `${ps.length} photos selected`;
+  if (ps.length === 1) {
+    const p = ps[0], w = whoOf(p), d = dayOf(p);
+    const why = problemOf(p);
+    $("selInfo").textContent = why ? `Can’t be saved yet: ${why}` : when(p) ? `${p.taken ? "Taken" : "Taken about"} ${shortDate(when(p))}, ${time(when(p))}` : "No date taken";
+    $("outName").hidden = !!why;
+    if (!why) {
+      $("outName").children[0].textContent = p.saved ? "Saved as" : "Will be saved as";
+      $("outName").children[2].textContent = p.saved || !S.settings.rename ? p.output || p.rel.split("/").pop() : `${S.settings.year}-${S.settings.code}-${d}-P${w.number}-####`;
+    }
+  } else $("selInfo").textContent = "Changes apply to all of them.";
+
+  const counts = new Map();
+  for (const p of ps) for (const t of tagsOf(p)) counts.set(low(t), [t, (counts.get(low(t))?.[1] || 0) + 1]);
+  const chip = (t, key) => {
+    const n = counts.get(low(t))?.[1] || 0;
+    const b = el("button", n === ps.length ? "on" : n ? "some" : "");
+    b.setAttribute("aria-pressed", n === ps.length ? "true" : n ? "mixed" : "false");
+    if (key) b.append(el("kbd", "", key));
+    b.append(t);
+    b.onclick = () => toggleTag(t);
+    return b;
+  };
+  $("activities").replaceChildren(...S.settings.activities.map((t, i) => chip(t, i < 10 ? String((i + 1) % 10) : "")));
+  $("units").replaceChildren(...S.settings.units.map((t) => chip(t)));
+  $("others").replaceChildren(...[...counts.values()].map(([t]) => t).filter((t) => !has(S.settings.activities, t) && !has(S.settings.units, t)).map((t) => chip(t)));
+
+  if (document.activeElement !== $("caption")) {
+    const c = same(ps, captionOf);
+    $("caption").value = c ?? "";
+    $("caption").dataset.was = $("caption").value;
+    $("caption").placeholder = c === undefined ? "These photos have different captions. Typing here replaces them all." : "Who, what, when, where and why";
+  }
+  checkCaption();
+  $("rough").hidden = ps.some((p) => p.taken);
+  if (document.activeElement !== $("roughDate")) $("roughDate").value = same(ps, (p) => p.edit.taken || "") || lastRough;
+  const all = (fn) => same(ps, fn) ?? "";
+  options($("selPhotographer"), [[0, "Same as folder"], ...people()], all((p) => p.edit.photographer || 0));
+  options($("selDay"), [["", "Same as folder"], ...days()], same(ps, (p) => p.edit.day || "") ?? "mixed");
+  $("skip").textContent = ps.every((p) => p.edit.skip) ? "Include again (X)" : "Skip, don’t upload (X)";
+}
+
+// Reminders from the newsletter page of the cheat sheet.
+const style = [
+  [/\bC\/\w/, "Write out “Cadet” for the public instead of “C/”."],
+  [/\([A-Z]{2,}\)/, "Leave abbreviations in parentheses out."],
+  [/\b(Lt Col|LTC|Lt Gen|Maj Gen|Brig Gen|(?:1st|2d|2nd) Lt|Capt|Maj|Col)\b(?!\.)(?= [A-Z])/, "Use periods in grades for the public, such as “Lt. Col.”"],
+  [/\bCessna\b/i, "Say “CAP aircraft” instead of the brand."],
+  [/\bhere\b/i, "Name the place instead of “here.”"],
+  [/(?<!auxiliary )\bAirm[ae]n\b/, "Use “auxiliary airman,” in lowercase."],
+];
+function checkCaption() {
+  const hit = style.find(([re]) => re.test($("caption").value));
+  $("captionHint").textContent = hit ? hit[1] : "";
+  $("captionHint").classList.toggle("warn", !!hit);
+}
+function redraw() { drawTop(); drawPanel(); drawViewer(); }
+
+// ---------- editing ----------
+function change(ids, fn) {
+  if (!ids.length) return;
+  const before = {}, after = {};
+  for (const id of ids) {
+    before[id] = S.photos[id].edit;
+    after[id] = fn(structuredClone(S.photos[id].edit), S.photos[id]);
+  }
+  undo.push(before);
+  if (undo.length > 100) undo.shift();
+  push(after);
+}
+function push(changed) {
+  edits++;
+  const moved = Object.entries(changed).some(([id, e]) => (e.taken || "") !== (S.photos[id].edit.taken || ""));
+  for (const [id, e] of Object.entries(changed)) {
+    S.photos[id].edit = e;
+    S.photos[id].saved = false;
+    drawTile(S.photos[id]);
+  }
+  if (moved) {
+    regroup();
+    drawGrid();
+    tiles.get(cursor)?.scrollIntoView({ block: "center" });
+  }
+  redraw();
+  const folder = S.folder;
+  sending = sending.then(() => call("/api/edits", { folder, edits: changed })).then((r) => {
+    if (S.folder !== folder) return;
+    for (const [id, saved] of Object.entries(r.saved)) if (saved) { S.photos[id].saved = true; drawTile(S.photos[id]); }
+    drawTop();
+  }).catch(report);
+}
+function toggleTag(tag) {
+  const on = chosen().every((p) => has(tagsOf(p), tag));
+  change([...sel], (e, p) => {
+    e.tags = drop(e.tags, tag);
+    e.removed = drop(e.removed, tag);
+    if (on) { if (has(p.keywords, tag)) e.removed.push(tag); }
+    else if (!has(p.keywords, tag)) e.tags.push(tag);
+    return e;
+  });
+}
+function setRough() {
+  const v = $("roughDate").value.slice(0, 16);
+  if (v && +v.slice(0, 4) < 2000) return toast("Check the year.");
+  if (v) lastRough = v;
+  change([...sel], (e) => ({ ...e, taken: v }));
+  $("grid").focus();
+}
+function commitCaption() {
+  const v = $("caption").value;
+  if (v === $("caption").dataset.was || !sel.size) return;
+  $("caption").dataset.was = v;
+  change([...sel], (e) => ({ ...e, caption: v }));
+}
+function toggleSkip() {
+  const on = !chosen().every((p) => p.edit.skip);
+  change([...sel], (e) => ({ ...e, skip: on }));
+}
+
+// ---------- selecting ----------
+function select(ids, at, keepAnchor) {
+  commitCaption();
+  if (document.activeElement === $("caption")) $("caption").blur();
+  for (const id of sel) tiles.get(id)?.classList.remove("sel");
+  sel = new Set(ids);
+  for (const id of sel) tiles.get(id)?.classList.add("sel");
+  if (at !== undefined) { cursor = at; if (!keepAnchor) anchor = at; }
+  redraw();
+}
+function range(a, b) {
+  const i = shown.indexOf(a), j = shown.indexOf(b);
+  return i < 0 ? [b] : shown.slice(Math.min(i, j), Math.max(i, j) + 1);
+}
+function move(step, extend) {
+  if (!shown.length) return;
+  const i = shown.indexOf(cursor);
+  const id = shown[i < 0 ? 0 : Math.max(0, Math.min(shown.length - 1, i + step))];
+  if (extend) select(range(anchor, id), id, true); else select([id], id);
+  tiles.get(id).scrollIntoView({ block: "nearest" });
+}
+function rowStep(dir) {
+  const here = tiles.get(cursor);
+  if (!here) return move(0);
+  const r = here.getBoundingClientRect();
+  let i = shown.indexOf(cursor) + dir;
+  let rowTop = null, best = null;
+  for (; i >= 0 && i < shown.length; i += dir) {
+    const q = tiles.get(shown[i]).getBoundingClientRect();
+    if (Math.abs(q.top - r.top) < 2) continue;
+    if (rowTop === null) rowTop = q.top;
+    if (Math.abs(q.top - rowTop) > 2) break;
+    if (best === null || Math.abs(q.left - r.left) < best.d) best = { i, d: Math.abs(q.left - r.left) };
+  }
+  if (best) move(best.i - shown.indexOf(cursor), false);
+}
+function nextGroup() {
+  const at = groups.findIndex((g) => g.ids.includes(cursor));
+  for (let k = 1; k <= groups.length; k++) {
+    const g = groups[(at + k + groups.length) % groups.length];
+    const ids = g.ids.filter((id) => tiles.has(id) && !S.photos[id].edit.skip && !isTagged(S.photos[id]));
+    if (!ids.length) continue;
+    select(ids, ids[0]);
+    tiles.get(ids[0]).closest(".group").scrollIntoView({ block: "start" });
+    return;
+  }
+  toast("Every photo has an activity tag.");
+}
+
+// ---------- large view ----------
+function drawViewer() {
+  if ($("viewer").hidden) return;
+  const p = S.photos[cursor];
+  if (!p) return closeViewer();
+  const src = `/full/${p.id}?f=${encodeURIComponent(S.folder)}`;
+  if ($("big").getAttribute("src") !== src) {
+    $("big").hidden = false;
+    $("bigError").hidden = true;
+    $("big").src = src;
+  }
+  $("viewerBar").textContent = `${shown.indexOf(p.id) + 1} of ${shown.length}. Arrow keys to move, Esc to go back.` + (p.edit.skip ? " Skipped." : "");
+}
+function openViewer() { if (S.photos[cursor]) { $("viewer").hidden = false; drawViewer(); } }
+function closeViewer() { $("viewer").hidden = true; $("big").removeAttribute("src"); }
+
+// ---------- folder, saving, details ----------
+function load(state, keep) {
+  $("toast").hidden = true;
+  S = state;
+  if (!keep) { sel.clear(); cursor = anchor = -1; undo = []; filter = "all"; }
+  $("empty").hidden = !!S.folder;
+  $("nextGroup").hidden = !S.folder;
+  $("size").value = 9 - S.settings.columns;
+  $("grid").style.setProperty("--columns", S.settings.columns);
+  $("bar").hidden = $("panel").hidden = $("grid").hidden = !S.folder;
+  regroup();
+  drawGrid();
+  redraw();
+}
+async function openFolder(path = "") {
+  showProgress(path ? "Reading photos" : "Choose a folder in the window that opened");
+  try {
+    await sending;
+    const s = await call("/api/open", { path });
+    if (!s.cancelled) {
+      load(s);
+      if (!S.photos.length) toast("No JPG, PNG, TIFF or HEIC photos in that folder.");
+    }
+  } catch (e) { report(e); }
+  $("progress").hidden = true;
+}
+async function chooseOutput() {
+  try { const s = await call("/api/output", { path: "" }); if (!s.cancelled) load(s, true); } catch (e) { report(e); }
+}
+async function putSettings(patch) {
+  const step = sending.then(() => call("/api/settings", { ...S.settings, ...patch }));
+  sending = step.then((s) => { load(s, true); edits++; }, () => {}); // a save waits for this too
+  await step;
+}
+async function save() {
+  commitCaption();
+  await sending;
+  if (saving || $("save").disabled) return;
+  const stuck = S.photos.filter((p) => !p.edit.skip && problemOf(p));
+  if (stuck.length && stuck.length === S.photos.filter((p) => !p.edit.skip).length)
+    return toast(whoOf(stuck[0]) ? "Choose the day on the left first, or set the arrival date in Encampment details." : "Choose the photographer on the left first.", 6000);
+  saving = true;
+  $("savingText").textContent = "Saving";
+  $("savingBar").removeAttribute("value");
+  $("saving").hidden = false;
+  drawTop();
+  let result;
+  try { ({ result } = await call("/api/save", {})); } catch (e) { report(e); }
+  saving = false;
+  $("saving").hidden = true;
+  loadThumbs();
+  try { await refreshSaved(); } catch (e) { report(e); }
+  drawTop();
+  if (result) showResult(result);
+}
+// Picks up what was saved without disturbing tagging that went on meanwhile.
+async function refreshSaved() {
+  for (;;) {
+    await sending;
+    const seen = edits;
+    const fresh = await call("/api/state");
+    if (seen !== edits) continue;
+    for (const f of fresh.photos) {
+      const p = S.photos[f.id];
+      const changed = p.saved !== f.saved || p.output !== f.output;
+      p.saved = f.saved;
+      p.output = f.output;
+      if (changed) drawTile(p);
+    }
+    return drawPanel();
+  }
+}
+const spell = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} second${Math.round(s) > 1 ? "s" : ""}` : `${(s / 60).toFixed(1)} minutes`);
+function showResult(r) {
+  const waiting = S.photos.filter((p) => !p.edit.skip && !p.saved).length - r.failures.length;
+  const text = `${r.stopped ? "Stopped after" : "Saved"} ${r.saved} photo${r.saved === 1 ? "" : "s"} in ${spell(r.seconds)}`;
+  $("resultTitle").textContent = text;
+  const b = $("resultBody");
+  b.replaceChildren();
+  if (r.unchanged) b.append(el("p", "", `${r.unchanged} were already up to date.`));
+  if (r.removed) b.append(el("p", "", `${r.removed} skipped cop${r.removed === 1 ? "y was" : "ies were"} taken out of the folder.`));
+  if (waiting > 0) b.append(el("p", "", `${waiting} still need${waiting === 1 ? "s" : ""} saving${r.stopped ? "" : " after changes made during the save"}.`));
+  if (r.failures.length) {
+    b.append(el("p", "error", `${r.failures.length} couldn’t be saved:`));
+    const ul = el("ul");
+    for (const f of r.failures.slice(0, 200)) ul.append(el("li", "", `${S.photos[f.id].rel}: ${f.reason}`));
+    b.append(ul);
+  }
+  b.append(el("p", "quiet", r.output));
+  $("resultDialog").showModal();
+}
+
+const form = $("setupForm");
+function sample() {
+  $("sample").textContent = `${form.year.value}-${form.code.value.toUpperCase()}-D1-P1-####`;
+}
+function openSetup() {
+  const s = S.settings;
+  for (const k of ["title", "year", "code", "arrival", "comments", "copyright"]) form.elements[k].value = s[k];
+  form.baseTags.value = s.baseTags.join("; ");
+  form.activities.value = s.activities.join("\n");
+  form.days.value = s.days.map((d) => `${d.code} ${d.name}`).join("\n");
+  form.units.value = s.units.join("\n");
+  form.photographers.value = s.photographers.map((p) => `P${p.number} ${p.name}`).join("\n");
+  form.rename.checked = s.rename;
+  form.stripGPS.checked = s.stripGPS;
+  $("setupError").textContent = "";
+  sample();
+  $("setupDialog").showModal();
+}
+form.oninput = sample;
+form.onsubmit = async (ev) => {
+  ev.preventDefault();
+  const lines = (n) => form.elements[n].value.split("\n").map((x) => x.trim()).filter(Boolean);
+  const photographers = [];
+  for (const l of lines("photographers")) {
+    const m = l.match(/^P?\s*(\d+)\s*[-–.:)]*\s*(.+)$/i);
+    if (!m) return ($("setupError").textContent = `Start each photographer with a number, such as “P1 Cadet Jane Doe”. Check “${l}”.`);
+    photographers.push({ number: +m[1], name: m[2] });
+  }
+  const days = lines("days").map((l) => {
+    const [, code, name] = l.match(/^(\S+)\s*(.*)$/);
+    return { code: code.toUpperCase(), name };
+  });
+  const patch = { photographers, days, activities: lines("activities"), units: lines("units"), baseTags: form.baseTags.value.split(";"), rename: form.rename.checked, stripGPS: form.stripGPS.checked };
+  for (const k of ["title", "year", "code", "arrival", "comments", "copyright"]) patch[k] = form.elements[k].value.trim();
+  try { await putSettings(patch); $("setupDialog").close(); } catch (e) { $("setupError").textContent = e.message; }
+};
+
+// ---------- events ----------
+$("open").onclick = $("open2").onclick = () => openFolder();
+$("setup").onclick = openSetup;
+$("setupCancel").onclick = () => $("setupDialog").close();
+$("save").onclick = save;
+$("stop").onclick = () => call("/api/stop", {}).catch(report);
+$("resultClose").onclick = () => $("resultDialog").close();
+$("reveal").onclick = () => { $("resultDialog").close(); call("/api/reveal", {}).catch(report); };
+$("photographer").onchange = (e) => putSettings({ current: +e.target.value }).catch(report);
+$("day").onchange = (e) => putSettings({ day: e.target.value }).catch(report);
+$("nextGroup").onclick = nextGroup;
+$("skip").onclick = toggleSkip;
+// Right is bigger: 6 on the slider means 3 across.
+$("size").oninput = (e) => $("grid").style.setProperty("--columns", 9 - e.target.value);
+$("size").onchange = (e) => putSettings({ columns: 9 - e.target.value }).catch(report);
+$("roughSet").onclick = setRough;
+$("roughDate").onkeydown = (e) => { if (e.key === "Enter") setRough(); };
+$("big").onerror = () => { if ($("big").getAttribute("src")) { $("big").hidden = true; $("bigError").hidden = false; } };
+$("filters").onclick = (e) => { if (e.target.dataset.f) { filter = e.target.dataset.f; drawGrid(); redraw(); } };
+$("selPhotographer").onchange = (e) => change([...sel], (x) => ({ ...x, photographer: +e.target.value }));
+$("selDay").onchange = (e) => change([...sel], (x) => ({ ...x, day: e.target.value }));
+$("caption").oninput = checkCaption;
+$("caption").onblur = commitCaption;
+$("caption").onkeydown = (e) => { if (e.key === "Enter" && e.ctrlKey) $("grid").focus(); };
+$("newTag").onkeydown = (e) => {
+  if (e.key !== "Enter") return;
+  for (const t of e.target.value.split(";").map((x) => x.trim()).filter(Boolean))
+    if (!chosen().every((p) => has(tagsOf(p), t))) toggleTag(t);
+  e.target.value = "";
+};
+$("grid").onmousedown = (e) => { if (e.shiftKey) e.preventDefault(); };
+$("grid").onclick = (e) => {
+  const h = e.target.closest("h4");
+  if (h) {
+    const ids = groups[h.dataset.group].ids.filter((id) => tiles.has(id));
+    return select(e.ctrlKey || e.metaKey ? [...sel, ...ids] : ids, ids[0]);
+  }
+  const t = e.target.closest(".tile");
+  if (!t) return select([]);
+  const id = +t.dataset.id;
+  if (e.shiftKey) select(range(anchor, id), id, true);
+  else if (e.ctrlKey || e.metaKey) { const s = new Set(sel); s.has(id) ? s.delete(id) : s.add(id); select(s, id); }
+  else select([id], id);
+};
+$("grid").ondblclick = (e) => { if (e.target.closest(".tile")) openViewer(); };
+$("viewer").onclick = closeViewer;
+
+document.onkeydown = (e) => {
+  if (!$("progress").hidden || document.querySelector("dialog[open]")) return;
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && low(e.key) === "s") { e.preventDefault(); return save(); }
+  if (e.target.matches("input:not([type=range]), textarea, select")) { if (e.key === "Escape") $("grid").focus(); return; }
+  if (!S.folder) return;
+  const digit = /^Digit(\d)$/.exec(e.code);
+  let used = true;
+  if (ctrl && low(e.key) === "a") select(shown, cursor < 0 ? shown[0] : cursor);
+  else if (ctrl && low(e.key) === "z") { const u = undo.pop(); u ? push(u) : toast("Nothing to undo."); }
+  else if (ctrl || e.altKey) used = false;
+  else if (digit) {
+    const i = (+digit[1] + 9) % 10, t = (e.shiftKey ? S.settings.units : S.settings.activities)[i];
+    if (t && sel.size) toggleTag(t);
+  } else if (e.key === "ArrowRight") move(1, e.shiftKey);
+  else if (e.key === "ArrowLeft") move(-1, e.shiftKey);
+  else if (e.key === "ArrowDown") $("viewer").hidden ? rowStep(1) : move(1);
+  else if (e.key === "ArrowUp") $("viewer").hidden ? rowStep(-1) : move(-1);
+  else if (low(e.key) === "n") nextGroup();
+  else if (low(e.key) === "x") { if (sel.size) toggleSkip(); }
+  else if (low(e.key) === "c") { if (sel.size) $("caption").focus(); }
+  else if (e.key === "Enter" && !e.target.matches("button")) $("viewer").hidden ? openViewer() : closeViewer();
+  else if (e.key === "Escape") $("viewer").hidden ? select([]) : closeViewer();
+  else used = false;
+  if (used) e.preventDefault();
+};
+
+call("/api/state").then((s) => load(s)).catch(report);

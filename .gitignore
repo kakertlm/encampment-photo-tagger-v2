@@ -1,0 +1,5 @@
+# Built files
+*.exe
+web/EncampmentPhotoTagger*.html
+
+.DS_Store
